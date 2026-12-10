@@ -1,0 +1,174 @@
+# Counsel on one Oracle Cloud Always Free Ampere VM. Do not start this file
+# on the development Mac, and do not create, resize, or pay for any cloud
+# resource from here. Capacity in the Always Free pool is not guaranteed.
+#
+# Target shape: one VM.Standard.A1.Flex instance, linux/arm64. The caps below
+# fit a 6 GB shape (Postgres 512m, Redis 192m, backend 1536m, Caddy 128m,
+# about 2.4 GB before the operating system). A 2 OCPU / 12 GB shape, still
+# inside the Always Free allowance when capacity exists, leaves headroom.
+# The 4 GB backend cap in docker-compose.prod.yml does not fit beside
+# Postgres on a 6 GB VM.
+#
+# Measured on the private development VM, which is not this target: the
+# Counsel backend container was using 394 MiB while serving the stored MPEP
+# copy, inside a 1.9 GiB Colima VM. That measurement is x86_64 and does not
+# include Postgres. No model is installed. OPENAI_API_KEY and the other
+# provider keys below are forced empty so a copied .env cannot send questions
+# to a paid API. The grounded review then copies stored text on the server.
+#
+# Build on the ARM VM itself (`docker compose -f docker-compose.oracle.yml up
+# -d --build`). The image published by the current GitHub Actions run is
+# built on an Intel runner, so it is not an ARM image. python:3.11-slim,
+# node:24-slim, postgres:16-alpine, redis:7-alpine and caddy:2-alpine publish
+# arm64 tags. The Python lockfile has no torch or CUDA packages. onnxruntime
+# 1.27.0, chromadb 1.5.9 and tiktoken 0.14.0 publish aarch64 wheels; confirm
+# those wheels resolve during the VM build before inviting anyone.
+#
+# Ports 80 and 443 are the only published ports. Caddy obtains a Let's
+# Encrypt certificate when DOMAIN resolves to the VM; that certificate is
+# free. Postgres and Redis are not published. Named volumes keep the
+# database, Redis, uploads, and certificates across restarts. Backups are
+# scripts/backup_database.sh with COMPOSE_FILE_PATH=docker-compose.oracle.yml
+# and a BACKUP_ENCRYPTION_KEY that stays out of the app container.
+#
+# The app connects as APP_DB_USER, which the first-boot script creates
+# without superuser or BYPASSRLS, so row-level security applies. Registration
+# stays closed. The first admin presents REGISTRATION_BOOTSTRAP_TOKEN once,
+# then invites practitioners. Do not point SmartProBonoIP at this stack.
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    platform: linux/arm64
+    restart: unless-stopped
+    mem_limit: 128m
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+      - frontend_dist:/srv:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      - DOMAIN=${DOMAIN:?Set DOMAIN to the beta hostname}
+    networks:
+      - counsel_network
+
+  postgres:
+    image: postgres:16-alpine
+    platform: linux/arm64
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      POSTGRES_DB: casecite
+      POSTGRES_USER: ${POSTGRES_USER:-casecite}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      APP_DB_USER: ${APP_DB_USER:?APP_DB_USER is required so the app is not a database superuser}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?APP_DB_PASSWORD is required}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./deploy/postgres-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-casecite} -d casecite"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - counsel_network
+
+  redis:
+    image: redis:7-alpine
+    platform: linux/arm64
+    restart: unless-stopped
+    mem_limit: 192m
+    command: redis-server --maxmemory 128mb --maxmemory-policy noeviction --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    environment:
+      - REDIS_PASSWORD=${REDIS_PASSWORD}
+    networks:
+      - counsel_network
+
+  backend:
+    image: counsel:oracle
+    platform: linux/arm64
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    mem_limit: 1536m
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - DEBUG=false
+      - ENVIRONMENT=production
+      - ALLOW_REGISTRATION=false
+      - REGISTRATION_BOOTSTRAP_TOKEN=${REGISTRATION_BOOTSTRAP_TOKEN:?Set REGISTRATION_BOOTSTRAP_TOKEN for the first admin only}
+      - DB_SSL=${DB_SSL:-internal}
+      - VECTOR_DB=chroma
+      - CHROMA_PERSIST_DIR=/app/data/chroma
+      - UPLOAD_DIR=/app/data/uploads
+      - CORS_ORIGINS=${CORS_ORIGINS:-https://${DOMAIN}}
+      - ALLOWED_HOSTS=${ALLOWED_HOSTS:-${DOMAIN}}
+      - BACKUP_ENCRYPTION_KEY=
+      - OPENAI_API_KEY=
+      - OPENAI_BASE_URL=
+      - EMBEDDING_BASE_URL=
+      - ANTHROPIC_API_KEY=
+      - GOOGLE_API_KEY=
+      - VOYAGE_API_KEY=
+      - COHERE_API_KEY=
+      - SENDGRID_API_KEY=
+      - DISK_ENCRYPTION_ACKNOWLEDGED=${DISK_ENCRYPTION_ACKNOWLEDGED:?enable full-disk encryption on the data volume, then set to true}
+      - TRUSTED_PROXIES=${TRUSTED_PROXIES:-172.28.0.0/24}
+      - DATABASE_URL=postgresql+asyncpg://${APP_DB_USER}:${APP_DB_PASSWORD}@postgres:5432/casecite
+      - REDIS_URL=redis://:${REDIS_PASSWORD}@redis:6379/0
+    volumes:
+      - rag_data:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 90s
+    networks:
+      - counsel_network
+
+  frontend-build:
+    image: counsel:oracle
+    platform: linux/arm64
+    mem_limit: 256m
+    volumes:
+      - frontend_dist:/output
+    entrypoint: ["sh", "-c", "rm -rf /output/* && cp -r /var/www/html/. /output/"]
+    restart: "no"
+
+volumes:
+  rag_data:
+  postgres_data:
+  redis_data:
+  caddy_data:
+  caddy_config:
+  frontend_dist:
+
+networks:
+  counsel_network:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
