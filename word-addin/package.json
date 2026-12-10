@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "license": "Apache-2.0",
-  "description": "CaseCite task-pane add-in for Microsoft Word: analyze the open document, insert suggested rewrites as tracked changes, and research the firm's documents without leaving Word.",
+  "description": "SmartProBono Counsel task-pane add-in for Microsoft Word: analyze the open document, insert suggested rewrites as tracked changes, and research the firm's documents without leaving Word.",
   "engines": {
     "node": ">=20.19"
   },
