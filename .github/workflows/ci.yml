@@ -895,6 +895,60 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Clean production container startup and restart
+        env:
+          TEST_IMAGE: ${{ fromJSON(steps.meta.outputs.json).tags[0] }}
+          EXPECTED_SOURCE: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          cleanup() {
+            docker logs counsel-ci-app 2>&1 | tail -n 100 || true
+            docker rm -fv counsel-ci-app counsel-ci-db counsel-ci-redis >/dev/null 2>&1 || true
+            docker network rm counsel-ci-net >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          docker network create --internal counsel-ci-net
+          docker run -d --name counsel-ci-db --network counsel-ci-net \
+            -e POSTGRES_USER=test -e POSTGRES_PASSWORD=test -e POSTGRES_DB=casecite_test \
+            -e APP_DB_USER=casecite_app -e APP_DB_PASSWORD=app-ci-only \
+            -v "$PWD/deploy/postgres-init/10-app-role.sh:/docker-entrypoint-initdb.d/10-app-role.sh:ro" \
+            postgres:16-alpine
+          docker run -d --name counsel-ci-redis --network counsel-ci-net redis:7-alpine
+          for i in $(seq 1 60); do
+            if docker exec counsel-ci-db pg_isready -h 127.0.0.1 -U test -d casecite_test && docker exec counsel-ci-redis redis-cli ping; then break; fi
+            sleep 2
+          done
+          docker exec counsel-ci-db pg_isready -h 127.0.0.1 -U test -d casecite_test
+          docker exec counsel-ci-redis redis-cli ping | grep -qx PONG
+          docker run -d --name counsel-ci-app --network counsel-ci-net \
+            -e DATABASE_URL=postgresql+asyncpg://casecite_app:app-ci-only@counsel-ci-db:5432/casecite_test \
+            -e REDIS_URL=redis://counsel-ci-redis:6379/0 -e DB_SSL=internal \
+            -e SECRET_KEY=test-secret-key-for-ci-only-not-production \
+            -e ENCRYPTION_SALT=test-salt-for-ci-only \
+            -e AUDIT_HMAC_KEY=test-audit-hmac-key-for-ci-only-not-production \
+            -e OPENAI_API_KEY=sk-test-ci-dummy-key-not-real \
+            -e DISK_ENCRYPTION_ACKNOWLEDGED=true \
+            -e CORS_ORIGINS=https://ci.casecite.test -e ALLOWED_HOSTS=ci.casecite.test \
+            "$TEST_IMAGE"
+          wait_healthy() {
+            for i in $(seq 1 90); do
+              if [ "$(docker inspect -f '{{.State.Health.Status}}' counsel-ci-app)" = healthy ]; then return 0; fi
+              test "$(docker inspect -f '{{.State.Running}}' counsel-ci-app)" = true || return 1
+              sleep 2
+            done
+            return 1
+          }
+          wait_healthy
+          docker exec counsel-ci-app curl -fsS http://localhost/health
+          docker exec counsel-ci-app curl -fsS http://localhost/ -o /dev/null
+          docker exec counsel-ci-app curl -fsS http://localhost/addin/ -o /dev/null
+          test "$(docker exec counsel-ci-app printenv SOURCE_COMMIT)" = "$EXPECTED_SOURCE"
+          docker exec counsel-ci-db psql -U test -d casecite_test -Atc 'SELECT version_num FROM alembic_version' | grep -E '.+'
+          docker exec counsel-ci-app sh -ec 'test -s /app/LICENSE; test -s /app/NOTICE.md; for dir in frontend word-addin; do test -n "$(find /app/third-party-licenses/$dir -type f -print -quit)"; done'
+          docker restart counsel-ci-app
+          wait_healthy
+          docker exec counsel-ci-app curl -fsS http://localhost/health
+
       # Trivy on hosted runners cannot read images from the container store
       # (containerd socket permission denied) — scan an exported tarball instead.
       # Saved by the first tag metadata-action produced: on a pull request the
