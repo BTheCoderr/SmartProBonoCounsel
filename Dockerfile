@@ -18,7 +18,7 @@ COPY frontend/package.json frontend/package-lock.json* ./
 RUN npm ci
 COPY frontend/ .
 # Preserve dependency license evidence from the build tree for distribution review.
-RUN mkdir -p /license-evidence && find node_modules -type f '(' -iname 'license*' -o -iname 'licence*' -o -iname 'notice*' -o -iname 'copying*' ')' -exec cp --parents '{}' /license-evidence/ +
+RUN mkdir -p /license-evidence && find node_modules -type f '(' -iname 'license*' -o -iname 'licence*' -o -iname 'notice*' -o -iname 'copying*' ')' -exec cp --parents -t /license-evidence/ '{}' +
 RUN npm run build && \
     test -f dist/index.html && \
     echo "✓ Vite build successful" || \
@@ -35,7 +35,7 @@ COPY word-addin/package.json word-addin/package-lock.json* ./
 RUN npm ci
 COPY word-addin/ .
 # Preserve dependency license evidence from the build tree for distribution review.
-RUN mkdir -p /license-evidence && find node_modules -type f '(' -iname 'license*' -o -iname 'licence*' -o -iname 'notice*' -o -iname 'copying*' ')' -exec cp --parents '{}' /license-evidence/ +
+RUN mkdir -p /license-evidence && find node_modules -type f '(' -iname 'license*' -o -iname 'licence*' -o -iname 'notice*' -o -iname 'copying*' ')' -exec cp --parents -t /license-evidence/ '{}' +
 RUN ADDIN_BASE=/addin/ npm run build && \
     test -f dist/index.html && \
     echo "✓ Word add-in build successful" || \
