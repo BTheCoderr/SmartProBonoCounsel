@@ -1,0 +1,120 @@
+name: Audited source-only migration
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/import-reviewed-source.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: counsel-source-migration
+  cancel-in-progress: false
+jobs:
+  import:
+    if: github.repository == 'BTheCoderr/SmartProBonoCounsel' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SOURCE_SHA: '3576d31fcd43d146dcb3a9b627ee33fd3901bbc1'
+      UPSTREAM_BASELINE: 'bf235d45389a30670c32a12fcdfbd32204ca814e'
+      BOOTSTRAP_SHA: '3927a300d7bb34c6068ad917261a5895ef3ec42c'
+      DEST_BRANCH: migration/reviewed-source
+    steps:
+      - name: Fetch only reviewed public source and verify provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          source="$RUNNER_TEMP/counsel-source"
+          stage="$RUNNER_TEMP/counsel-stage"
+          mkdir -p "$source" "$stage"
+          git -C "$source" init -q
+          git -C "$source" fetch --no-tags https://github.com/BTheCoderr/casecite.git "$SOURCE_SHA" "$UPSTREAM_BASELINE"
+          test "$(git -C "$source" rev-parse "$SOURCE_SHA^{commit}")" = "$SOURCE_SHA"
+          git -C "$source" merge-base --is-ancestor "$UPSTREAM_BASELINE" "$SOURCE_SHA"
+          test "$(git -C "$source" rev-parse "$UPSTREAM_BASELINE:LICENSE")" = "$(git -C "$source" rev-parse "$SOURCE_SHA:LICENSE")"
+          git -C "$source" ls-tree -r "$SOURCE_SHA" > "$RUNNER_TEMP/source-tree.txt"
+          if grep -E '^(120000|160000) ' "$RUNNER_TEMP/source-tree.txt"; then
+            echo "Symlink or submodule requires manual review"; exit 1
+          fi
+          git -C "$source" archive "$SOURCE_SHA" | tar -x -C "$stage"
+          test -f "$stage/LICENSE"
+          grep -Fq 'Thomas Unise' "$stage/NOTICE.md"
+          test -f "$stage/docs/counsel-independence-audit.md"
+          test -f "$stage/docs/counsel-asset-provenance.md"
+          test ! -d "$stage/docs/screenshots"
+          bad="$(find "$stage" -type f \( -name '.env' -o -name '.env.local' -o -name '.env.production' -o -name 'counsel-beta.env' -o -name '*.pem' -o -name '*.key' -o -name '*.db' -o -name '*.sqlite*' -o -name '*.sql.gz*' -o -name '*.tar.gz.enc' \) -print)"
+          test -z "$bad" || { echo "Potential private file; stopping."; exit 1; }
+          # Check the exported image inventory without executing source code.
+          python3 - "$stage" <<'PY'
+          import pathlib, struct, sys, zlib
+          root = pathlib.Path(sys.argv[1])
+          for size in (16, 32, 80):
+              p = root / f"word-addin/public/icons/icon-{size}.png"
+              data = p.read_bytes()
+              assert data[:8] == b"\x89PNG\r\n\x1a\n", p
+              assert struct.unpack(">II", data[16:24]) == (size, size), p
+              offset = 8
+              while offset < len(data):
+                  length = struct.unpack(">I", data[offset:offset+4])[0]
+                  chunk = data[offset+4:offset+8+length]
+                  crc = struct.unpack(">I", data[offset+8+length:offset+12+length])[0]
+                  assert zlib.crc32(chunk) == crc, p
+                  offset += 12 + length
+              assert offset == len(data), p
+          logo = (root / "frontend/logo.webp").read_bytes()
+          assert logo[:4] == b"RIFF" and logo[8:12] == b"WEBP"
+          assert struct.unpack("<I", logo[4:8])[0] + 8 == len(logo)
+          assert logo == (root / "frontend/public/logo.webp").read_bytes()
+          print("Replacement asset signatures, sizes and PNG checksums verified")
+          PY
+          git -C "$stage" init -q -b main
+          git -C "$stage" add -f -- .
+          expected="$(git -C "$source" rev-parse "$SOURCE_SHA^{tree}")"
+          actual="$(git -C "$stage" write-tree)"
+          test "$actual" = "$expected"
+          echo "Source tree verified: $actual"
+      - name: Scan exact exported snapshot for secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          tool="$RUNNER_TEMP/gitleaks"
+          mkdir -p "$tool"
+          curl -fsSL https://github.com/gitleaks/gitleaks/releases/download/v8.18.4/gitleaks_8.18.4_linux_x64.tar.gz -o "$tool/gitleaks.tar.gz"
+          echo "ba6dbb656933921c775ee5a2d1c13a91046e7952e9d919f9bac4cec61d628e7d  $tool/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "$tool/gitleaks.tar.gz" -C "$tool"
+          "$tool/gitleaks" detect --no-git --source "$RUNNER_TEMP/counsel-stage" --redact
+      - name: Import source-only candidate to separate review branch
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/counsel-stage"
+          source="$RUNNER_TEMP/counsel-source"
+          target="https://github.com/BTheCoderr/SmartProBonoCounsel.git"
+          # Preserve the original landing-page history. Do not overwrite main.
+          git -C "$stage" fetch --no-tags "$target" "$BOOTSTRAP_SHA"
+          git -C "$stage" update-ref refs/heads/main "$BOOTSTRAP_SHA"
+          # The built-in token may not create workflow files. Keep CI disabled
+          # in the staged branch; maintainers restore and verify these exact
+          # files separately before merging. No build or deployment is run.
+          git -C "$stage" rm -r --cached --ignore-unmatch .github/workflows
+          git -C "$stage" config user.name "github-actions[bot]"
+          git -C "$stage" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$stage" commit -m "Import audited Counsel source-only review snapshot" -m "CaseCite copyright 2026 Thomas Unise; Apache-2.0. Baseline $UPSTREAM_BASELINE. Source $SOURCE_SHA. Original history remains at BTheCoderr/casecite. CI workflow files intentionally deferred; no release clearance implied."
+          # Verify no other paths differ from the reviewed source.
+          git -C "$source" ls-tree -r "$SOURCE_SHA" | grep -v $'\t.github/workflows/' > "$RUNNER_TEMP/expected-import.txt"
+          git -C "$stage" ls-tree -r HEAD > "$RUNNER_TEMP/actual-import.txt"
+          diff -u "$RUNNER_TEMP/expected-import.txt" "$RUNNER_TEMP/actual-import.txt"
+          if git ls-remote --exit-code "$target" "refs/heads/$DEST_BRANCH" >/dev/null; then
+            echo "Review branch already exists; no overwrite."; exit 1
+          fi
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          git -C "$stage" -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" push "$target" "HEAD:refs/heads/$DEST_BRANCH"
+          expected="$(git -C "$stage" rev-parse HEAD)"
+          actual="$(git ls-remote "$target" "refs/heads/$DEST_BRANCH" | cut -f1)"
+          test "$expected" = "$actual"
+          echo "Source-only review branch imported and verified: $expected"
+          echo "No deployment, release, image publication or historical upstream commits imported."
