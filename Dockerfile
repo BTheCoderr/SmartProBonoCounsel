@@ -17,6 +17,10 @@ WORKDIR /frontend
 COPY frontend/package.json frontend/package-lock.json* ./
 RUN npm ci
 COPY frontend/ .
+# Preserve dependency license evidence from the build tree for distribution review.
+RUN mkdir -p /license-evidence && find node_modules -type f \\
+    \\( -iname 'license*' -o -iname 'licence*' -o -iname 'notice*' -o -iname 'copying*' \\) \\
+    -exec cp --parents '{}' /license-evidence/ \\;
 RUN npm run build && \
     test -f dist/index.html && \
     echo "✓ Vite build successful" || \
@@ -32,6 +36,10 @@ WORKDIR /addin
 COPY word-addin/package.json word-addin/package-lock.json* ./
 RUN npm ci
 COPY word-addin/ .
+# Preserve dependency license evidence from the build tree for distribution review.
+RUN mkdir -p /license-evidence && find node_modules -type f \\
+    \\( -iname 'license*' -o -iname 'licence*' -o -iname 'notice*' -o -iname 'copying*' \\) \\
+    -exec cp --parents '{}' /license-evidence/ \\;
 RUN ADDIN_BASE=/addin/ npm run build && \
     test -f dist/index.html && \
     echo "✓ Word add-in build successful" || \
@@ -134,6 +142,8 @@ RUN chown -R appuser:appuser /var/log/nginx /var/lib/nginx /run \
 
 # License terms and third-party notices travel with the image
 COPY LICENSE NOTICE.md /app/
+COPY --from=frontend-build /license-evidence /app/third-party-licenses/frontend/
+COPY --from=addin-build /license-evidence /app/third-party-licenses/word-addin/
 
 # Declare data volume
 VOLUME ["/app/data"]
