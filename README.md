@@ -94,7 +94,7 @@ continues to apply to those versions.
 ### Run it (self-contained: bundles Postgres, Redis, and an HTTPS proxy)
 
 ```bash
-git clone https://github.com/BTheCoderr/casecite.git counsel-local && cd counsel-local
+git clone https://github.com/BTheCoderr/SmartProBonoCounsel.git counsel-local && cd counsel-local
 cp .env.example .env
 
 # 1. Generate the three REQUIRED secrets (the .env.example placeholders
