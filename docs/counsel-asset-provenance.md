@@ -1,0 +1,5 @@
+# Counsel provisional asset provenance
+
+These replacements are newly generated geometric placeholders for the independent-repository staging branch, not an approved final trademark. They contain only drawn strokes and solid RGB colors: navy #10263D, teal #51D5C5, ivory #F5F8FA. No upstream artwork, third-party font, stock image or external image source is used. The 128x128 WebP files have identical content; Word PNGs are 16x16, 32x32 and 80x80. The existing temporary SC SVG favicon is also a placeholder.
+
+Files replaced: frontend/logo.webp, frontend/public/logo.webp, word-addin/public/icons/icon-16.png, icon-32.png, icon-80.png. These paths previously carried upstream graphics; their replacement is intentional. Original versions and attribution remain in the archived fork. The four inherited screenshots under docs/screenshots are excluded from the new snapshot; README now links no inherited screenshot assets. Capture real Counsel screenshots with fictional data after UI verification. Do not claim brand or trademark clearance from this change. Final visual approval, screenshot verification and any remaining bundled asset rights review are still required.
