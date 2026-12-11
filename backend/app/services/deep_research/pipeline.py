@@ -41,7 +41,7 @@ from app.services.deep_research.passages import (
     join_refs_in_text,
     verify_claim_quote,
 )
-from app.services.deep_research.planner import TOOL_CASE_LAW, TOOL_DOCUMENTS, TOOL_RI_STATUTES, TOOL_FEDERAL_STATUTES
+from app.services.deep_research.planner import TOOL_CASE_LAW, TOOL_DOCUMENTS, TOOL_RI_STATUTES, TOOL_FEDERAL_STATUTES, TOOL_ARCHIVED_CASES
 from app.services.deep_research.tools import (
     PASSAGE_MAX_CHARS,
     ToolBudget,
@@ -51,6 +51,7 @@ from app.services.deep_research.tools import (
     search_firm_documents,
     search_ri_statute,
     search_federal_statute,
+    search_archived_cases,
 )
 from app.services.job_queue import job_manager
 from app.services.llm_clients import openai_chat, research_model
@@ -132,6 +133,8 @@ def _passage_lines(passages: list[Any], budget: int) -> str:
         label = (
             p.title if p.source_type == "document" else f"{p.title} ({p.citation or 'no citation'})"
         )
+        if p.source_type == "archived_case":
+            label += f"; historical {p.archive_metadata}; current treatment not verified; do not present dissent or concurrence as holding"
         if p.source_type == "statute":
             label += f"; {p.excerpt_source}; last observed {p.fetched_at}; current legal effect not verified"
         lines.append(f"[{p.ref}] ({p.source_type}: {label}) {p.text[:per_passage]}")
@@ -242,6 +245,8 @@ class ResearchRunner:
                     call["passages"] = await self._ri_statute_tool(step.id, query)
                 elif tool == TOOL_FEDERAL_STATUTES:
                     call["passages"] = await self._federal_statute_tool(step.id, query)
+                elif tool == TOOL_ARCHIVED_CASES:
+                    call["passages"] = await self._archived_cases_tool(step.id, query)
             except ToolBudgetExhausted as e:
                 call["error"] = str(e)
             except asyncio.CancelledError:
@@ -342,6 +347,23 @@ class ResearchRunner:
                 added += 1
             if offset + PASSAGE_MAX_CHARS >= len(section.text):
                 break
+        return added
+
+    async def _archived_cases_tool(self, step_id: str, query: str) -> int:
+        hits = await search_archived_cases(query)
+        added = 0
+        for hit in hits:
+            metadata = {k: hit[k] for k in ("corpus", "case_id", "opinion_id", "opinion_type",
+                        "jurisdiction", "source_locator", "precedential_status")}
+            passage = self.store.add(
+                f"archive:{hit['corpus']}:{hit['case_id']}:{hit['opinion_id']}:{hit['text_sha256']}",
+                step_id, source_type="archived_case", title=hit["title"],
+                citation=hit["citation"], text=hit["excerpt"], excerpt_source="historical_opinion",
+                court=hit["court"], date_filed=hit["decision_date"],
+                text_sha256=hit["text_sha256"], archive_metadata=metadata,
+            )
+            if passage is not None:
+                added += 1
         return added
 
     # --------------------------------------------------------------- answers
@@ -577,6 +599,7 @@ class ResearchRunner:
                 "courtlistener_contacted": case_law_searched or bool(treatment),
                 "ri_statutes_searched": any(c["tool"] == TOOL_RI_STATUTES and "error" not in c for step in self.steps for c in step.tool_calls),
                 "federal_statutes_searched": any(c["tool"] == TOOL_FEDERAL_STATUTES and "error" not in c for step in self.steps for c in step.tool_calls),
+                "archived_cases_searched": any(c["tool"] == TOOL_ARCHIVED_CASES and "error" not in c for step in self.steps for c in step.tool_calls),
                 "tool_calls": self.budget.used,
                 "tool_call_cap": self.budget.max_calls,
                 "passages_collected": len(self.store),
@@ -589,7 +612,7 @@ class ResearchRunner:
                     f"across {total} sub-question{'' if total == 1 else 's'} and "
                     f"{self.budget.used} tool call{'' if self.budget.used == 1 else 's'}. "
                     "Documents were searched, not read in full; opinions were read in the "
-                    "passage cited, not in full. Statutory research, when requested, covers only the named allowlisted sections. Federal statutes use archived 2024 edition text, not verified current law."
+                    "passage cited, not in full. Statutory research, when requested, covers only the named allowlisted sections. Federal statutes use archived 2024 edition text, not verified current law. Historical opinions are limited to the configured reviewed corpus; current precedential status is unverified."
                 ),
             },
             "verification": {
