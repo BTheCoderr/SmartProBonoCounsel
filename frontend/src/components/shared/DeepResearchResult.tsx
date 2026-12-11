@@ -42,6 +42,8 @@ export function DeepResearchResult({ result, run, showSteps, onToggleSteps, onCl
         </button>
       </div>
 
+      <div className={styles.resultGrid}>
+      <div className={styles.resultMain}>
       <div className={styles.answer}>
         <MessageMarkdown text={result.answer || 'The run produced no answer text.'} />
       </div>
@@ -69,13 +71,18 @@ export function DeepResearchResult({ result, run, showSteps, onToggleSteps, onCl
         </div>
       )}
 
-      <div className={styles.verification}>
-        <Icon name="ShieldCheck" size={13} />
+      <div className={result.verification.quotes_verified > 0 && !result.verification.quotes_unverified && !result.verification.invalid_refs_stripped && !result.verification.case_references_removed.length ? styles.verification : styles.verificationCaution}>
+        <Icon name={result.verification.quotes_verified > 0 && !result.verification.quotes_unverified && !result.verification.invalid_refs_stripped && !result.verification.case_references_removed.length ? "ShieldCheck" : "Info"} size={15} />
         <span>{verificationLine(result)}</span>
       </div>
       <div className={styles.coverage}>{result.scope.coverage_note}</div>
 
-      <DeepResearchSources sources={result.sources} styles={styles} />
+      </div>
+      <aside className={styles.evidenceRail} aria-label="Research evidence">
+        <div className={styles.evidenceKicker}>THE RECORD</div>
+        <DeepResearchSources sources={result.sources} styles={styles} />
+      </aside>
+      </div>
 
       <button type="button" className={styles.linkBtn} onClick={onToggleSteps} aria-expanded={showSteps}>
         <Icon name={showSteps ? 'ChevronUp' : 'ChevronDown'} size={13} />
