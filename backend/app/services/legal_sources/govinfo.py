@@ -102,3 +102,23 @@ async def archive_federal_section(session, item: FederalSection) -> str:
     source.fetched_at = max(source.fetched_at, now)
     await session.flush()
     return source.id
+
+
+async def load_federal_section(session, section: str) -> FederalSection:
+    """Read the latest observed copy of the pinned 2024 edition, never live law."""
+    url = official_url(section)
+    pair = (await session.execute(
+        select(LegalSource, LegalSourceSection)
+        .join(LegalSourceSection, LegalSourceSection.source_id == LegalSource.id)
+        .where(LegalSource.name == SOURCE_NAME,
+               LegalSource.edition == f"2024 Edition § {section}",
+               LegalSourceSection.section_id == section)
+        .order_by(LegalSource.fetched_at.desc(), LegalSource.id.desc()).limit(1)
+    )).first()
+    if pair is None:
+        raise ValueError("Federal section not archived; operator ingestion required")
+    source, row = pair
+    if row.url != url or sha256(row.text.encode()).hexdigest() != row.text_sha256:
+        raise ValueError("Stored federal source failed integrity validation")
+    return FederalSection(section, row.url, row.text, row.text_sha256,
+                          source.fetched_at.replace(tzinfo=timezone.utc).isoformat())
