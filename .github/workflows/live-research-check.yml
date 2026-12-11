@@ -2,7 +2,7 @@ name: Counsel bounded live research
 on:
   push:
     branches: ['integration/groq-courtlistener']
-    paths: ['.github/workflows/live-research-check.yml']
+    paths: ['.github/workflows/live-research-check.yml', 'backend/app/services/courtlistener.py']
 permissions:
   contents: read
 jobs:
