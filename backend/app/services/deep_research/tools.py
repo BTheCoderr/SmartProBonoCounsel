@@ -31,6 +31,7 @@ from typing import Any
 from app.services.contract_analysis.long_drafting import _relevance, _terms
 from app.services.courtlistener import courtlistener_service
 from app.services.legal_sources.cap_baseline import rank_cases
+from app.services.legal_sources.ri_statutes import SOURCES, fetch_statute
 from app.services.rag.search import SearchUnavailableError, search_documents
 from app.services.vectordb import get_vector_db
 
@@ -207,6 +208,17 @@ def rank_case_passages(query: str, hits: list[dict[str, Any]]) -> list[dict[str,
     return [hits[i] for i in indices] + [
         hit for i, hit in enumerate(hits) if i not in seen
     ]
+
+
+async def search_ri_statute(query: str):
+    """Fetch one explicitly named, allowlisted section; never forward the query."""
+    sections = [
+        section for section in SOURCES
+        if re.search(r"(?<![\d.\-])" + re.escape(section) + r"(?![\d.\-])", query)
+    ]
+    if len(sections) != 1:
+        raise ValueError("Choose exactly one supported RI section: 12-1-12.1 or 12-1.3-2.")
+    return await fetch_statute(sections[0])
 
 
 async def check_citation(citation: str) -> dict[str, Any]:
