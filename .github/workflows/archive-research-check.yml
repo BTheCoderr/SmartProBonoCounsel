@@ -1,0 +1,86 @@
+name: Archived opinion research integration
+on:
+  push:
+    branches: ['integration/groq-courtlistener']
+    paths: ['.github/workflows/archive-research-check.yml']
+permissions:
+  contents: read
+jobs:
+  archive-research:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r backend/requirements.lock
+      - working-directory: backend
+        env:
+          DEBUG: 'true'
+        run: |
+          python - <<'PY'
+          import asyncio, os, tempfile
+          from pathlib import Path
+          from unittest.mock import AsyncMock, patch
+          from app.models.schemas import DeepResearchSubQuestion
+          from app.services.legal_sources.case_archive import ingest, normalize_ri_opinions
+          from app.services.deep_research.tools import configured_case_archive, search_archived_cases
+          from app.services.deep_research.service import deep_research_service
+          from app.services.deep_research.pipeline import ResearchRunner, RunConfig
+          from app.services.deep_research.passages import verify_claim_quote
+
+          async def main():
+              with tempfile.TemporaryDirectory() as tmp:
+                  path = Path(tmp) / "synthetic-only.sqlite"
+                  corpus = "cap-ri-reviewed-ci-synthetic-only"
+                  fixture = {"id":123,"jurisdiction":{"slug":"ri"},"name_abbreviation":"Synthetic example only",
+                      "court":{"name":"Synthetic test court"},"decision_date":"2000-01-01",
+                      "citations":[{"cite":"SYNTHETIC TEST CITATION"}],
+                      "casebody":{"data":{"opinions":[{"type":"majority","text":"Synthetic orchid test proposition."},
+                      {"type":"dissent","text":"Synthetic magnolia dissent proposition."}]}}}
+                  records = normalize_ri_opinions(fixture)
+                  for item in records:
+                      item["corpus"] = corpus
+                  ingest(path, records)
+                  os.environ["COUNSEL_CASE_ARCHIVE_PATH"] = str(path)
+                  os.environ["COUNSEL_CASE_ARCHIVE_CORPUS"] = "cap-derived-eval"
+                  assert configured_case_archive() is None
+                  assert not deep_research_service.tools_available()["archived_cases"]
+                  try:
+                      await search_archived_cases("orchid")
+                  except ValueError:
+                      pass
+                  else:
+                      raise AssertionError("Unapproved corpus allowed")
+                  os.environ["COUNSEL_CASE_ARCHIVE_CORPUS"] = corpus
+                  assert deep_research_service.tools_available()["archived_cases"]
+                  hits = await search_archived_cases("magnolia")
+                  assert len(hits) == 1 and hits[0]["opinion_type"] == "dissent"
+                  plan = [DeepResearchSubQuestion(id="q1", question="orchid", tools=["archived_cases"]).model_dump(mode="json")]
+                  runner = ResearchRunner(None, RunConfig(user_id="ci", user_keys=None, document_ids=[],
+                      matter_ids=[], max_tool_calls=1, max_passages=3, followup_depth=0,
+                      citation_check_available=False))
+                  # Synthetic responses exercise actual runner wiring, not AI quality.
+                  answers = [{"answer":"Synthetic test proposition [P1].","claims":[{"text":"Synthetic test proposition",
+                      "refs":["P1"],"quote":"Synthetic orchid test proposition."}],"followup":""},
+                      {"answer":"Synthetic test result [P1].","key_findings":[{"text":"Synthetic test proposition","refs":["P1"]}],
+                       "open_questions":["Current treatment not verified."]}]
+                  with patch("app.services.deep_research.pipeline._json_chat", AsyncMock(side_effect=answers)):
+                      result = await runner.run("Synthetic orchid test", plan)
+                  assert result["scope"]["archived_cases_searched"]
+                  assert not result["scope"]["courtlistener_contacted"]
+                  assert result["scope"]["tool_calls"] == 1
+                  assert result["verification"]["quotes_verified"] == 1
+                  assert result["verification"]["invalid_refs_stripped"] == 0
+                  source = result["sources"][0]
+                  assert source["type"] == "archived_case" and source["opinion_id"] is None
+                  assert source["archive_metadata"]["opinion_type"] == "majority"
+                  assert source["archive_metadata"]["precedential_status"] == "unverified"
+                  assert source["text_sha256"] == records[0]["text_sha256"]
+                  assert not verify_claim_quote(runner.store, ["P1"], "Invented quote")["verified"]
+                  print("Archived case runner integration passed: operator gating, opinion type, quote integrity and source provenance. Synthetic fixtures and mock AI only.")
+          asyncio.run(main())
+          PY
