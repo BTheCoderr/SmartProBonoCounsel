@@ -32,7 +32,7 @@ jobs:
           from app.config import settings
           from app.services import courtlistener_gate as gate
           from app.services.deep_research.pipeline import ResearchRunner, RunConfig
-          from app.services.deep_research.tools import rank_case_passages
+          from app.services.deep_research.tools import rank_case_passages, scoped_case_query
           from app.services.llm_clients import make_openai, research_model
 
           async def main():
@@ -47,10 +47,12 @@ jobs:
               assert rank_case_passages("expungement", hits) == [hits[1], hits[0]]
               # One approved case-law tool call; no document retrieval, followups or treatment requests.
               question = "Rhode Island expungement of criminal convictions"
+              assert scoped_case_query("court:ri expungement") == ("expungement", ["ri"])
+              assert scoped_case_query("Federal law in Rhode Island") == ("Federal law in Rhode Island", None)
               config = RunConfig(user_id="ci-public-research", user_keys=None, document_ids=[], matter_ids=[], concurrency=1, max_tool_calls=1, max_passages=3, followup_depth=0, citation_check_available=False)
               runner = ResearchRunner(client, config)
               try:
-                  result = await asyncio.wait_for(runner.run(question, [{"id":"q1","question":question,"tools":["case_law"]}]), timeout=120)
+                  result = await asyncio.wait_for(runner.run(question, [{"id":"q1","question":"court:ri expungement","tools":["case_law"]}]), timeout=120)
               finally:
                   await client.close()
               scope = result["scope"]
