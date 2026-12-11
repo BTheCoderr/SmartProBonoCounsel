@@ -1,0 +1,95 @@
+name: Hybrid case archive retrieval
+on:
+  push:
+    branches: ['integration/groq-courtlistener']
+    paths: ['.github/workflows/hybrid-archive-check.yml']
+permissions:
+  contents: read
+jobs:
+  hybrid:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install transformers==4.56.2 huggingface-hub==0.35.3 safetensors==0.6.2 sentence-transformers==5.1.0
+      - working-directory: backend
+        env:
+          HF_HUB_DISABLE_TELEMETRY: '1'
+        run: |
+          python - <<'PY'
+          import hashlib, json, tempfile, urllib.request, time
+          from pathlib import Path
+          from huggingface_hub import snapshot_download
+          from app.services.legal_sources.case_archive import ingest, search
+          from app.services.legal_sources.hybrid_retrieval import rank_candidates, semantic_order, configured_encoders
+
+          url = "https://datasets-server.huggingface.co/rows?dataset=common-pile%2Fcaselaw_access_project&config=default&split=train&offset=0&length=24"
+          with urllib.request.urlopen(url, timeout=60) as response:
+              raw = response.read(8000001)
+          assert len(raw) <= 8000000
+          digest = hashlib.sha256(raw).hexdigest()
+          rows = [x["row"] for x in json.loads(raw)["rows"]]
+          assert len(rows) == 24
+          corpus = "cap-derived-eval-" + digest
+          records = []
+          for row in rows:
+              assert row["source"] == "Caselaw Access Project" and len(row["text"]) > 100
+              body = row["text"]
+              records.append(dict(corpus=corpus,case_id=row["id"],opinion_id="flattened",
+                  opinion_type="unknown",jurisdiction="unknown",court="",title="",decision_date="",
+                  citations_json="[]",source_locator=url+" [row "+row["id"]+"]",
+                  text=body,text_sha256=hashlib.sha256(body.encode()).hexdigest()))
+          assert len({r["case_id"] for r in records}) == 24
+          print("Corpus response SHA256:", digest, flush=True)
+          query = "international union electrical radio machine workers"
+          target = "f2d_474/html/0003-01.html"
+          assert semantic_order(["a","b"], [[1,0],[0,1],[1,0]]) == ["b","a"]
+          try:
+              semantic_order(["a"], [[1,0],[float("nan"),0]])
+          except ValueError:
+              pass
+          else:
+              raise AssertionError("Nonfinite vectors accepted")
+          assert configured_encoders() == []
+          with tempfile.TemporaryDirectory() as folder:
+              path = Path(folder)/"archive.sqlite"
+              assert ingest(path, records)["inserted"] == 24
+              hits = search(path,query,corpus=corpus,limit=12)
+              assert hits and any(h["case_id"] == target for h in hits)
+              # Keep the actual text used by both encoders bounded.
+              hits = [{**h,"excerpt":h["text"][:4000]} for h in hits]
+              baseline = rank_candidates(query,hits)
+              assert [h["case_id"] for h in baseline] == [h["case_id"] for h in hits]
+              assert all(h["retrieval_models"] == ["bm25"] for h in baseline)
+              encoders = []
+              for name, model, revision in [
+                  ("legalbert","jhu-clsp/LegalBERT-DPR-CLERC-ft","e8caa122d3b333467f1ca8f88dccc1b16588dc08"),
+                  ("granite","ibm-granite/granite-embedding-30m-english","9b5b096411652ec1189c68fcfb90d0a82c5b45af"),
+              ]:
+                  folder = snapshot_download(model,revision=revision,allow_patterns=["*.json","*.txt","*.safetensors"],max_workers=2)
+                  encoders.append((name,Path(folder)))
+                  print("Pinned encoder:",name,revision,flush=True)
+              started = time.monotonic()
+              hybrid = rank_candidates(query,hits,encoders=encoders)
+              assert {h["rowid"] for h in hybrid} == {h["rowid"] for h in hits}
+              assert all(h["retrieval_models"] == ["bm25","legalbert","granite"] for h in hybrid)
+              originals = {h["rowid"]:h for h in hits}
+              for h in hybrid:
+                  assert h["text_sha256"] == originals[h["rowid"]]["text_sha256"]
+                  assert h["excerpt"] == originals[h["rowid"]]["excerpt"]
+                  assert set(h["retrieval_ranks"]) == {"bm25","legalbert","granite"}
+              for name in ("bm25","legalbert","granite"):
+                  assert sorted(h["retrieval_ranks"][name] for h in hybrid) == list(range(1,len(hits)+1))
+              print("BM25 order:",[h["case_id"] for h in baseline],flush=True)
+              print("Hybrid order:",[h["case_id"] for h in hybrid],flush=True)
+              hit = next(h for h in hybrid if h["case_id"] == target)
+              print("Known-item ranks:",hit["retrieval_ranks"],"fused",hybrid.index(hit)+1,flush=True)
+              print("Local model loading and inference seconds:",round(time.monotonic()-started,2),flush=True)
+              print("Verified real hybrid reranking and provenance; lexical candidate pool only; not a legal relevance benchmark.")
+          PY
