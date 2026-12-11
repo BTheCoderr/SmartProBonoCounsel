@@ -30,6 +30,7 @@ from app.services.deep_research.planner import (
     TOOL_CASE_LAW,
     TOOL_DOCUMENTS,
     TOOL_RI_STATUTES,
+    TOOL_FEDERAL_STATUTES,
     PlanningError,
     plan_research,
 )
@@ -87,7 +88,7 @@ class DeepResearchService:
     @staticmethod
     def tools_available() -> dict[str, bool]:
         """Case law needs CourtListener; the citation check additionally needs a token."""
-        return {TOOL_DOCUMENTS: True, TOOL_CASE_LAW: True, TOOL_RI_STATUTES: True}
+        return {TOOL_DOCUMENTS: True, TOOL_CASE_LAW: True, TOOL_RI_STATUTES: True, TOOL_FEDERAL_STATUTES: True}
 
     @staticmethod
     def citation_check_available() -> bool:
