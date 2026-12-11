@@ -7,6 +7,12 @@ from html.parser import HTMLParser
 import httpx
 
 SOURCES = {
+    "12-1-12": "https://webserver.rilegislature.gov/Statutes/TITLE12/12-1/12-1-12.htm",
+    "12-1-12.2": "https://webserver.rilegislature.gov/Statutes/TITLE12/12-1/12-1-12.2.htm",
+    "12-1.3-1": "https://webserver.rilegislature.gov/Statutes/TITLE12/12-1.3/12-1.3-1.htm",
+    "12-1.3-3": "https://webserver.rilegislature.gov/statutes/title12/12-1.3/12-1.3-3.htm",
+    "12-1.3-4": "https://webserver.rilegislature.gov/Statutes/TITLE12/12-1.3/12-1.3-4.HTM",
+    "12-1.3-5": "https://webserver.rilegislature.gov/Statutes/TITLE12/12-1.3/12-1.3-5.htm",
     "12-1-12.1": "https://webserver.rilegislature.gov/Statutes/TITLE12/12-1/12-1-12.1.htm",
     "12-1.3-2": "https://webserver.rilegislature.gov/Statutes/TITLE12/12-1.3/12-1.3-2.htm",
 }
