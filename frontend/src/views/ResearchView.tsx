@@ -50,13 +50,18 @@ function ResearchView() {
   const deepResearchOpen = useDeepResearchStore((st) => st.open);
   const toggleDeepResearch = useDeepResearchStore((st) => st.toggle);
   const setDeepResearchOpen = useDeepResearchStore((st) => st.setOpen);
-  const setResearchQuestion = useDeepResearchStore((st) => st.setQuestion);
   const researchWorkspace = deepResearchOpen && isAuthenticated;
-  const beginResearch = (question?: string) => {
+  const [openHistory, setOpenHistory] = useState(false);
+  const beginResearch = (history = false) => {
     if (!isAuthenticated) { setShowSignupModal(true); return; }
-    if (question) setResearchQuestion(question);
+    setOpenHistory(history);
     setDeepResearchOpen(true);
   };
+  useEffect(() => {
+    if (!researchWorkspace || !openHistory) return;
+    document.getElementById("counsel-research-history")?.scrollIntoView({ block: "start" });
+    setOpenHistory(false);
+  }, [researchWorkspace, openHistory]);
 
   // Local UI state only: the floating conversation dock and composer collapse.
   const [chatOpen, setChatOpen] = useState(true);
@@ -201,7 +206,7 @@ function ResearchView() {
                         <span><strong>Start a research brief</strong><small>Plan, investigate, review the evidence</small></span>
                         <Icon name="ArrowRight" size={18} />
                       </button>
-                      <button type="button" className={s.researchLaunchSecondary} onClick={() => beginResearch('')}>
+                      <button type="button" className={s.researchLaunchSecondary} onClick={() => beginResearch(true)}>
                         <Icon name="BookOpen" size={20} />
                         <span><strong>Research library</strong><small>Open past research and sources</small></span>
                         <Icon name="ArrowRight" size={18} />
