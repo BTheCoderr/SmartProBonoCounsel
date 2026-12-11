@@ -46,7 +46,7 @@ jobs:
               hits = [{"text":"contract damages","opinion_id":"1"}, {"text":"criminal record expungement","opinion_id":"2"}]
               assert rank_case_passages("expungement", hits) == [hits[1], hits[0]]
               # One approved case-law tool call; no document retrieval, followups or treatment requests.
-              question = "What do the retrieved judicial opinions say about expungement of criminal convictions? Give one concise finding and quote."
+              question = "Rhode Island expungement of criminal convictions"
               config = RunConfig(user_id="ci-public-research", user_keys=None, document_ids=[], matter_ids=[], concurrency=1, max_tool_calls=1, max_passages=3, followup_depth=0, citation_check_available=False)
               runner = ResearchRunner(client, config)
               try:
@@ -57,6 +57,8 @@ jobs:
               verification = result["verification"]
               print("Scope:", json.dumps(scope), flush=True)
               print("Verification:", json.dumps(verification), flush=True)
+              print("Research steps:", json.dumps(result["sub_questions"])[:6000], flush=True)
+              print("Retrieved sources:", json.dumps(result["sources"])[:4000], flush=True)
               assert scope["steps_failed"] == 0 and scope["tool_calls"] == 1
               assert scope["passages_collected"] > 0 and scope["case_law_searched"]
               assert verification["quotes_verified"] >= 1 and verification["quotes_unverified"] == 0
