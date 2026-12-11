@@ -19,13 +19,13 @@ const STATUS_LABEL: Record<string, string> = {
 
 /** Past runs for the active matter (or everything the user can read), newest first. */
 export function DeepResearchHistory({ runs, loading, activeId, onOpen, onDelete, styles }: DeepResearchHistoryProps) {
-  if (!loading && runs.length === 0) return null;
   return (
-    <div className={styles.history}>
+    <div id="counsel-research-history" className={styles.history}>
       <div className={styles.blockTitle}>
         <Icon name="History" size={13} /> Past runs
         {loading && <Icon name="Loader2" size={12} className={styles.spin} />}
       </div>
+      {!loading && runs.length === 0 && <p className={styles.muted}>No saved research yet. Completed research will appear here.</p>}
       <ul className={styles.historyList}>
         {runs.map((run) => (
           <li key={run.id} className={`${styles.historyItem} ${run.id === activeId ? styles.historyItemActive : ''}`}>
