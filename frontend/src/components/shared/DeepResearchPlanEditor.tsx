@@ -14,6 +14,7 @@ interface DeepResearchPlanEditorProps {
 const TOOL_LABEL: Record<DeepResearchTool, string> = {
   documents: 'Firm documents',
   case_law: 'Case law',
+  ri_statutes: 'RI statutes (named section)',
 };
 
 /** The proposed sub-questions, each editable, removable and re-targetable before the run. */
