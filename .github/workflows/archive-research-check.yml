@@ -79,6 +79,8 @@ jobs:
                   assert source["type"] == "archived_case" and source["opinion_id"] is None
                   assert source["archive_metadata"]["opinion_type"] == "majority"
                   assert source["archive_metadata"]["precedential_status"] == "unverified"
+                  assert source["archive_metadata"]["retrieval_mode"] == "bm25"
+                  assert source["archive_metadata"]["retrieval_models"] == ["bm25"]
                   assert source["text_sha256"] == records[0]["text_sha256"]
                   assert not verify_claim_quote(runner.store, ["P1"], "Invented quote")["verified"]
                   print("Archived case runner integration passed: operator gating, opinion type, quote integrity and source provenance. Synthetic fixtures and mock AI only.")
