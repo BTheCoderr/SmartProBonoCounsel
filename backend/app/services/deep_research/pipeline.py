@@ -41,7 +41,7 @@ from app.services.deep_research.passages import (
     join_refs_in_text,
     verify_claim_quote,
 )
-from app.services.deep_research.planner import TOOL_CASE_LAW, TOOL_DOCUMENTS
+from app.services.deep_research.planner import TOOL_CASE_LAW, TOOL_DOCUMENTS, TOOL_RI_STATUTES
 from app.services.deep_research.tools import (
     PASSAGE_MAX_CHARS,
     ToolBudget,
@@ -49,6 +49,7 @@ from app.services.deep_research.tools import (
     check_citation,
     search_case_law,
     search_firm_documents,
+    search_ri_statute,
 )
 from app.services.job_queue import job_manager
 from app.services.llm_clients import openai_chat, research_model
@@ -234,6 +235,8 @@ class ResearchRunner:
                     call["passages"] = await self._documents_tool(step.id, query)
                 elif tool == TOOL_CASE_LAW:
                     call["passages"] = await self._case_law_tool(step.id, query)
+                elif tool == TOOL_RI_STATUTES:
+                    call["passages"] = await self._ri_statute_tool(step.id, query)
             except ToolBudgetExhausted as e:
                 call["error"] = str(e)
             except asyncio.CancelledError:
@@ -295,6 +298,26 @@ class ResearchRunner:
             )
             if passage is not None:
                 added += 1
+        return added
+
+    async def _ri_statute_tool(self, step_id: str, query: str) -> int:
+        statute = await search_ri_statute(query)
+        # Preserve all section text as bounded contiguous passages rather than
+        # silently omitting the end of a long statute.
+        added = 0
+        for offset in range(0, len(statute.text), PASSAGE_MAX_CHARS - 300):
+            text = statute.text[offset:offset + PASSAGE_MAX_CHARS]
+            passage = self.store.add(
+                f"ri_statute:{statute.section}:{statute.text_sha256}:{offset}",
+                step_id, source_type="statute", title=f"R.I. Gen. Laws § {statute.section}",
+                citation=f"R.I. Gen. Laws § {statute.section}", text=text,
+                excerpt_source="official_statute", url=statute.url,
+                text_sha256=statute.text_sha256, fetched_at=statute.fetched_at,
+            )
+            if passage is not None:
+                added += 1
+            if offset + PASSAGE_MAX_CHARS >= len(statute.text):
+                break
         return added
 
     # --------------------------------------------------------------- answers
@@ -528,6 +551,7 @@ class ResearchRunner:
                 ),
                 "case_law_searched": case_law_searched,
                 "courtlistener_contacted": case_law_searched or bool(treatment),
+                "ri_statutes_searched": any(c["tool"] == TOOL_RI_STATUTES and "error" not in c for step in self.steps for c in step.tool_calls),
                 "tool_calls": self.budget.used,
                 "tool_call_cap": self.budget.max_calls,
                 "passages_collected": len(self.store),
@@ -540,7 +564,7 @@ class ResearchRunner:
                     f"across {total} sub-question{'' if total == 1 else 's'} and "
                     f"{self.budget.used} tool call{'' if self.budget.used == 1 else 's'}. "
                     "Documents were searched, not read in full; opinions were read in the "
-                    "passage cited, not in full."
+                    "passage cited, not in full. Statutory research, when requested, covers only the named allowlisted sections."
                 ),
             },
             "verification": {
