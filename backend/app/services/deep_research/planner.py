@@ -19,7 +19,8 @@ logger = logging.getLogger(__name__)
 
 TOOL_DOCUMENTS = "documents"
 TOOL_CASE_LAW = "case_law"
-ALL_TOOLS = (TOOL_DOCUMENTS, TOOL_CASE_LAW)
+TOOL_RI_STATUTES = "ri_statutes"
+ALL_TOOLS = (TOOL_DOCUMENTS, TOOL_CASE_LAW, TOOL_RI_STATUTES)
 MIN_SUBQUESTIONS = 3
 
 
@@ -39,6 +40,8 @@ def _tool_lines(available: dict[str, bool]) -> str:
             f'- "{TOOL_CASE_LAW}": search of published court opinions (CourtListener), '
             "with the relevant passage of each opinion read"
         )
+    if available.get(TOOL_RI_STATUTES, False):
+        lines.append('- "ri_statutes": official Rhode Island record-relief statutes; use only for a sub-question explicitly naming section 12-1-12.1 or 12-1.3-2, one section per step.')
     return "\n".join(lines)
 
 
@@ -74,7 +77,7 @@ def normalise_plan(
             continue
         raw_tools = item.get("tools")
         tools = [str(t).strip().lower() for t in (raw_tools if isinstance(raw_tools, list) else [])]
-        tools = [t for t in dict.fromkeys(tools) if t in ALL_TOOLS and available.get(t, True)]
+        tools = [t for t in dict.fromkeys(tools) if t in ALL_TOOLS and available.get(t, t != TOOL_RI_STATUTES)]
         if not tools:
             tools = [t for t in ALL_TOOLS if available.get(t, True)]
         if not tools:
