@@ -39,6 +39,7 @@ class Statute:
     text: str
     text_sha256: str
     fetched_at: str
+    retrieval_mode: str = "live"
 
 
 async def fetch_statute(section: str) -> Statute:
