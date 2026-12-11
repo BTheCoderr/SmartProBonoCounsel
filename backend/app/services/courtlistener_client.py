@@ -57,6 +57,9 @@ JURISDICTION_COURTS: dict[str, list[str]] = {
     "new_york": ["ny", "nyappdiv", "nysupct"],
     "texas": ["tex", "texapp", "texcrimapp"],
     "florida": ["fla", "flaapp"],
+    "rhode_island": ["ri"],
+    "ri": ["ri"],
+    "massachusetts": ["mass", "massappct"],
     "immigration": ["bia"],  # Board of Immigration Appeals
 }
 
