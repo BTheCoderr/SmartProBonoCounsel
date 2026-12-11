@@ -30,6 +30,7 @@ from typing import Any
 
 from app.services.contract_analysis.long_drafting import _relevance, _terms
 from app.services.courtlistener import courtlistener_service
+from app.services.legal_sources.cap_baseline import rank_cases
 from app.services.rag.search import SearchUnavailableError, search_documents
 from app.services.vectordb import get_vector_db
 
@@ -168,7 +169,27 @@ async def search_case_law(query: str, *, limit: int = CASE_LAW_CANDIDATES) -> li
                 "score": getattr(opinion, "score", None),
             }
         )
-    return out
+    return rank_case_passages(query, out)
+
+
+def rank_case_passages(query: str, hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Re-rank retrieved passages lexically without discarding semantic-only hits.
+
+    Preserve upstream order for zero-score passages. No additional external
+    requests and no changes to citation or opinion metadata.
+    """
+    if not hits:
+        return []
+    cases = [
+        {"source_id": str(i), "text": hit["text"]}
+        for i, hit in enumerate(hits)
+    ]
+    ranked = rank_cases(query, cases, limit=len(cases))
+    indices = [int(item["case"]["source_id"]) for item in ranked]
+    seen = set(indices)
+    return [hits[i] for i in indices] + [
+        hit for i, hit in enumerate(hits) if i not in seen
+    ]
 
 
 async def check_citation(citation: str) -> dict[str, Any]:
