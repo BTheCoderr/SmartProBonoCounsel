@@ -140,6 +140,11 @@ def build_answer_prompt(question: str, passages: list[Any], allow_followup: bool
         if allow_followup
         else '"followup": ""'
     )
+    compact = (settings.llm_max_output_tokens or 1000) <= 500
+    answer_shape = (
+        "one short sentence with a reference; at most one claim and one short exact quote"
+        if compact else "2-6 sentences, each claim followed by its refs"
+    )
     return (
         "You are a legal research assistant. Answer the sub-question using ONLY the "
         'passages below. Every claim must cite the refs (e.g. "P3") of the passages '
@@ -148,8 +153,8 @@ def build_answer_prompt(question: str, passages: list[Any], allow_followup: bool
         "say so in the answer and return no claims. Never cite a ref that does not "
         "appear below and never name a case that is not in the passages.\n\n"
         f"SUB-QUESTION: {question}\n\n"
-        'Return STRICT JSON: {"answer": "2-6 sentences, each claim followed by its refs '
-        'in square brackets like [P1] or [P2, P5]", '
+        'Return STRICT JSON: {"answer": "' + answer_shape +
+        ' in square brackets like [P1] or [P2, P5]", '
         '"claims": [{"text": "one sentence", "refs": ["P1"], "quote": "verbatim passage"}], '
         f"{followup}}}\n\n"
         f"{UNTRUSTED_CONTENT_RULE}\n\n"
@@ -160,6 +165,11 @@ def build_answer_prompt(question: str, passages: list[Any], allow_followup: bool
 
 def build_synthesis_prompt(question: str, steps: list[StepLog], passages: list[Any]) -> str:
     findings = "\n\n".join(f"[{s.id}] {s.question}\n{s.answer or '(no answer)'}" for s in steps)
+    compact = (settings.llm_max_output_tokens or 1000) <= 500
+    answer_shape = (
+        "one or two concise sentences with inline refs; no headings"
+        if compact else "markdown: a direct answer first, then headed sections as needed"
+    )
     return (
         "You are a senior legal researcher writing up the results of a multi-step "
         "research run for a lawyer. Using ONLY the sub-answers and the passages "
@@ -169,10 +179,11 @@ def build_synthesis_prompt(question: str, steps: list[StepLog], passages: list[A
         "ref and never name a case or document that is not in the passages. Where "
         "the research did not settle a point, say so plainly.\n\n"
         f"QUESTION: {question}\n\n"
-        'Return STRICT JSON: {"answer": "markdown: a direct answer first, then '
-        'headed sections as needed", "key_findings": [{"text": "one sentence", '
+        'Return STRICT JSON: {"answer": "' + answer_shape +
+        '", "key_findings": [{"text": "one sentence", '
         '"refs": ["P1"]}], "open_questions": ["what the research could not settle"]}\n\n'
-        f"{UNTRUSTED_CONTENT_RULE}\n\n"
+        + ("Use at most one key finding and one short open question. Keep JSON compact.\n\n" if compact else "")
+        + f"{UNTRUSTED_CONTENT_RULE}\n\n"
         "SUB-ANSWERS:\n"
         + untrusted_block("Sub-answers from the research steps", findings)
         + "\n\nPASSAGES:\n"
