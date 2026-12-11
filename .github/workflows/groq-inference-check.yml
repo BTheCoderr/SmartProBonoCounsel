@@ -1,0 +1,83 @@
+name: Groq isolated inference check
+on:
+  push:
+    branches: ['test/groq-inference']
+    paths: ['.github/workflows/groq-inference-check.yml']
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: groq-isolated-check
+  cancel-in-progress: false
+jobs:
+  inference:
+    if: github.repository == 'BTheCoderr/SmartProBonoCounsel' && github.ref == 'refs/heads/test/groq-inference'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Verify model availability and run two bounded fictional prompts
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import http.client, json, os, re, sys
+          key = os.environ.get("GROQ_API_KEY", "")
+          if not key:
+              sys.exit("Missing GROQ_API_KEY repository secret.")
+          def request(method, path, payload=None):
+              conn = http.client.HTTPSConnection("api.groq.com", timeout=35)
+              try:
+                  conn.request(method, path, body=json.dumps(payload) if payload else None,
+                               headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"})
+                  res = conn.getresponse()
+                  status = res.status
+                  raw = res.read(1048577)
+                  if status != 200:
+                      print("HTTP status:", status)
+                      return None
+                  if len(raw) > 1048576:
+                      print("Response exceeded size bound.")
+                      return None
+                  return json.loads(raw)
+              except (OSError, ValueError, http.client.HTTPException) as exc:
+                  print("Request failed:", type(exc).__name__)
+                  return None
+              finally:
+                  conn.close()
+          models = ("qwen/qwen3.8-27b", "openai/gpt-oss-120b")
+          catalog = request("GET", "/openai/v1/models")
+          if not catalog:
+              sys.exit("Model catalog unavailable; no inference requests made.")
+          available = {m.get("id") for m in catalog.get("data", [])}
+          print("Authenticated model catalog retrieved.")
+          failed = False
+          for model in models:
+              if model not in available:
+                  print(model, "not in account model catalog.")
+                  failed = True
+                  continue
+              print("Testing:", model)
+              result = request("POST", "/openai/v1/chat/completions", {
+                  "model": model,
+                  "messages": [{"role": "system", "content": "Use only the supplied fictional policy. Never invent legal authority. Return a brief final answer."},
+                               {"role": "user", "content": "Fictional policy TEST-A: dismissed cases can be reviewed immediately. TEST-B: convictions require 3 years before review. A case was dismissed yesterday. Which provision applies, and does the 3-year rule apply? Cite the provision. These are synthetic rules, not real law."}],
+                  "max_completion_tokens": 1024,
+                  "temperature": 0.2
+              })
+              if not result or not result.get("choices"):
+                  failed = True
+                  continue
+              answer = result["choices"][0].get("message", {}).get("content") or ""
+              if not isinstance(answer, str) or not answer.strip():
+                  print("No final answer returned.")
+                  failed = True
+                  continue
+              # Only fixed synthetic prompts; never emit raw headers, error bodies, reasoning, or secrets.
+              safe = re.sub(r"[\x00-\x1f\x7f]", " ", answer.replace(key, "[REDACTED]"))[:2400]
+              print("Fictional answer:", safe)
+              usage = result.get("usage") or {}
+              print("Completion tokens:", int(usage.get("completion_tokens") or 0))
+              print("Inference response received; substantive accuracy requires review.")
+          if failed:
+              sys.exit("One or more model checks did not complete.")
+          PY
