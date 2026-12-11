@@ -41,7 +41,7 @@ def _tool_lines(available: dict[str, bool]) -> str:
             "with the relevant passage of each opinion read"
         )
     if available.get(TOOL_RI_STATUTES, False):
-        lines.append('- "ri_statutes": official Rhode Island record-relief statutes; use only for a sub-question explicitly naming section 12-1-12.1 or 12-1.3-2, one section per step.')
+        lines.append('- "ri_statutes": official Rhode Island record-relief statutes; use only for a sub-question explicitly naming section 12-1-12, 12-1-12.1, 12-1-12.2, or 12-1.3-1 through 12-1.3-5, one section per step. Prefix with stored: only when archived text is expressly requested.')
     return "\n".join(lines)
 
 
