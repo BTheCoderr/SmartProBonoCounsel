@@ -54,6 +54,7 @@ export function DeepResearchSources({ sources, styles }: DeepResearchSourcesProp
                   )}
                 </div>
                 <blockquote className={styles.sourceQuote}>{src.snippet}</blockquote>
+                {src.type === 'statute' && src.fetched_at && <div className={styles.muted}>Retrieved {new Date(src.fetched_at).toLocaleString()}</div>}
                 <div className={styles.sourceMeta}>
                   {src.type === 'case_law' && src.opinion_id && (
                     <button type="button" className={styles.linkBtn} onClick={() => void loadCaseDetail(src.opinion_id!)}>
@@ -62,7 +63,7 @@ export function DeepResearchSources({ sources, styles }: DeepResearchSourcesProp
                   )}
                   {url && (
                     <a className={styles.linkBtn} href={url} target="_blank" rel="noopener noreferrer">
-                      <Icon name="ExternalLink" size={12} /> CourtListener
+                      <Icon name="ExternalLink" size={12} /> {src.type === 'statute' ? 'Official statute' : 'CourtListener'}
                     </a>
                   )}
                   {treatment && (
