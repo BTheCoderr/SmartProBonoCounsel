@@ -41,7 +41,7 @@ from app.services.deep_research.passages import (
     join_refs_in_text,
     verify_claim_quote,
 )
-from app.services.deep_research.planner import TOOL_CASE_LAW, TOOL_DOCUMENTS, TOOL_RI_STATUTES
+from app.services.deep_research.planner import TOOL_CASE_LAW, TOOL_DOCUMENTS, TOOL_RI_STATUTES, TOOL_FEDERAL_STATUTES
 from app.services.deep_research.tools import (
     PASSAGE_MAX_CHARS,
     ToolBudget,
@@ -50,6 +50,7 @@ from app.services.deep_research.tools import (
     search_case_law,
     search_firm_documents,
     search_ri_statute,
+    search_federal_statute,
 )
 from app.services.job_queue import job_manager
 from app.services.llm_clients import openai_chat, research_model
@@ -153,7 +154,7 @@ def build_answer_prompt(question: str, passages: list[Any], allow_followup: bool
         'passages below. Every claim must cite the refs (e.g. "P3") of the passages '
         "it relies on and copy ONE supporting quote EXACTLY, character for character, "
         "from one of those passages. If the passages do not answer the sub-question, "
-        "say so in the answer and return no claims. Never cite a ref that does not "
+        "say so in the answer and return no claims. Distinguish statutory provisions from editorial notes and historical versions. Never cite a ref that does not "
         "appear below and never name a case that is not in the passages.\n\n"
         f"SUB-QUESTION: {question}\n\n"
         'Return STRICT JSON: {"answer": "' + answer_shape +
@@ -180,7 +181,7 @@ def build_synthesis_prompt(question: str, steps: list[StepLog], passages: list[A
         'their refs in square brackets, e.g. "[P2]" or "[P2, P7]", after each '
         "statement they support. Use only refs that appear below; never invent a "
         "ref and never name a case or document that is not in the passages. Where "
-        "the research did not settle a point, say so plainly.\n\n"
+        "the research did not settle a point, say so plainly. Distinguish operative statutory text from editorial or historical notes, and identify historical editions when citing them.\n\n"
         f"QUESTION: {question}\n\n"
         'Return STRICT JSON: {"answer": "' + answer_shape +
         '", "key_findings": [{"text": "one sentence", '
@@ -239,6 +240,8 @@ class ResearchRunner:
                     call["passages"] = await self._case_law_tool(step.id, query)
                 elif tool == TOOL_RI_STATUTES:
                     call["passages"] = await self._ri_statute_tool(step.id, query)
+                elif tool == TOOL_FEDERAL_STATUTES:
+                    call["passages"] = await self._federal_statute_tool(step.id, query)
             except ToolBudgetExhausted as e:
                 call["error"] = str(e)
             except asyncio.CancelledError:
@@ -319,6 +322,25 @@ class ResearchRunner:
             if passage is not None:
                 added += 1
             if offset + PASSAGE_MAX_CHARS >= len(statute.text):
+                break
+        return added
+
+    async def _federal_statute_tool(self, step_id: str, query: str) -> int:
+        section = await search_federal_statute(query)
+        added = 0
+        for offset in range(0, len(section.text), PASSAGE_MAX_CHARS - 300):
+            passage = self.store.add(
+                f"federal_statute:2024:{section.section}:{section.text_sha256}:{offset}",
+                step_id, source_type="statute",
+                title=f"35 U.S.C. § {section.section} (2024 Edition)",
+                citation=f"35 U.S.C. § {section.section} (2024 Edition)",
+                text=section.text[offset:offset + PASSAGE_MAX_CHARS],
+                excerpt_source="stored_statute", url=section.url,
+                text_sha256=section.text_sha256, fetched_at=section.fetched_at,
+            )
+            if passage is not None:
+                added += 1
+            if offset + PASSAGE_MAX_CHARS >= len(section.text):
                 break
         return added
 
@@ -554,6 +576,7 @@ class ResearchRunner:
                 "case_law_searched": case_law_searched,
                 "courtlistener_contacted": case_law_searched or bool(treatment),
                 "ri_statutes_searched": any(c["tool"] == TOOL_RI_STATUTES and "error" not in c for step in self.steps for c in step.tool_calls),
+                "federal_statutes_searched": any(c["tool"] == TOOL_FEDERAL_STATUTES and "error" not in c for step in self.steps for c in step.tool_calls),
                 "tool_calls": self.budget.used,
                 "tool_call_cap": self.budget.max_calls,
                 "passages_collected": len(self.store),
@@ -566,7 +589,7 @@ class ResearchRunner:
                     f"across {total} sub-question{'' if total == 1 else 's'} and "
                     f"{self.budget.used} tool call{'' if self.budget.used == 1 else 's'}. "
                     "Documents were searched, not read in full; opinions were read in the "
-                    "passage cited, not in full. Statutory research, when requested, covers only the named allowlisted sections."
+                    "passage cited, not in full. Statutory research, when requested, covers only the named allowlisted sections. Federal statutes use archived 2024 edition text, not verified current law."
                 ),
             },
             "verification": {
