@@ -32,7 +32,12 @@ jobs:
           async def main():
               assert os.environ.get("COURTLISTENER_API_TOKEN") and os.environ.get("OPENAI_API_KEY")
               gate._MAX_RETRIES = 0
-              statute = await fetch_statute("12-1.3-2")
+              import httpx
+              try:
+                  statute = await fetch_statute("12-1.3-2")
+              except httpx.ConnectTimeout:
+                  print("Official statute host connection timed out; stopping without model inference")
+                  raise SystemExit(1) from None
               opinion = await asyncio.wait_for(CourtListenerService().get_opinion(11912646), timeout=40)
               assert opinion and opinion.text and opinion.cluster_id == 10149838
               case = " ".join(opinion.text.split())
