@@ -848,7 +848,7 @@ export interface DeepResearchSource {
   quotes_verified: number;
   treatment?: DeepResearchTreatment;
   text_sha256?: string | null;
-  archive_metadata?: { corpus: string; case_id: string; opinion_id: string; opinion_type: string; jurisdiction: string; source_locator: string; precedential_status: string };
+  archive_metadata?: { corpus: string; case_id: string; opinion_id: string; opinion_type: string; jurisdiction: string; source_locator: string; precedential_status: string; retrieval_mode?: string; retrieval_models?: string[]; retrieval_ranks?: Record<string, number> };
   fetched_at?: string | null;
 }
 
