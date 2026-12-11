@@ -62,7 +62,7 @@ async def list_sources(session: Any) -> list[tuple[LegalSource, int]]:
 
 async def default_source(session: Any) -> LegalSource | None:
     rows = await session.execute(
-        select(LegalSource).order_by(LegalSource.created_at.desc()).limit(1)
+        select(LegalSource).where(LegalSource.name != "Rhode Island General Laws").order_by(LegalSource.created_at.desc()).limit(1)
     )
     source: LegalSource | None = rows.scalars().first()
     return source
