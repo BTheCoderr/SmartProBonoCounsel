@@ -277,7 +277,9 @@ async def search_archived_cases(query: str):
         hit["citation"] = citations[0]
         hit["excerpt"] = best_excerpt(hit["text"], query)
         out.append(hit)
-    return out[:3]
+    from app.services.legal_sources.hybrid_retrieval import rank_candidates
+
+    return await asyncio.to_thread(lambda: rank_candidates(query, out)[:3])
 
 
 async def check_citation(citation: str) -> dict[str, Any]:
