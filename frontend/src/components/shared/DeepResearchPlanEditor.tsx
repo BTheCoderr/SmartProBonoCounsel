@@ -16,6 +16,7 @@ const TOOL_LABEL: Record<DeepResearchTool, string> = {
   case_law: 'Case law',
   ri_statutes: 'RI statutes (named section)',
   federal_statutes: 'Title 35 (2024 archive)',
+  archived_cases: 'Historical RI opinions (operator setup required)',
 };
 
 /** The proposed sub-questions, each editable, removable and re-targetable before the run. */
