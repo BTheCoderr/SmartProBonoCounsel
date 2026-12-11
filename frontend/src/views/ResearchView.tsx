@@ -49,6 +49,14 @@ function ResearchView() {
   const analysisModes = ANALYSIS_MODES;
   const deepResearchOpen = useDeepResearchStore((st) => st.open);
   const toggleDeepResearch = useDeepResearchStore((st) => st.toggle);
+  const setDeepResearchOpen = useDeepResearchStore((st) => st.setOpen);
+  const setResearchQuestion = useDeepResearchStore((st) => st.setQuestion);
+  const researchWorkspace = deepResearchOpen && isAuthenticated;
+  const beginResearch = (question?: string) => {
+    if (!isAuthenticated) { setShowSignupModal(true); return; }
+    if (question) setResearchQuestion(question);
+    setDeepResearchOpen(true);
+  };
 
   // Local UI state only: the floating conversation dock and composer collapse.
   const [chatOpen, setChatOpen] = useState(true);
@@ -96,7 +104,16 @@ function ResearchView() {
   return (
           <div className={s.chatArea}>
             <div className={s.messagesWrap}>
-              {docScreen && openDocs.length > 0 ? (
+              {researchWorkspace ? (
+                <div className={s.researchWorkspace}>
+                  <div className={s.researchMasthead}>
+                    <div className={s.eyebrow}>COUNSEL / RESEARCH</div>
+                    <h1>Research desk</h1>
+                    <p>Build your argument from the record. Inspect the evidence behind every finding.</p>
+                  </div>
+                  <DeepResearchPanel docFilter={mainDocFilter} />
+                </div>
+              ) : docScreen && openDocs.length > 0 ? (
                 /* Full-screen reading view: 1 doc = full width, 2 = 50/50,
                    3-4 = quartered. The conversation's verified claims are
                    anchored inline — click a highlight for the verification popup. */
@@ -175,12 +192,22 @@ function ResearchView() {
                    conversation floats above it. */
                 <div className={s.workspaceWrap}>
                   <div className={s.workspaceHead}>
+                    <div className={s.eyebrow}>COUNSEL / YOUR WORKSPACE</div>
                     <h3 className={s.workspaceTitle}>Matter Strategy</h3>
-                    <p className={s.workspaceSub}>
-                      Pick a matter, several matters or individual files to scope the chat, or chat
-                      across all of them — ask questions, or get a strategy brief with verified case
-                      law for every point (&ldquo;give me all the case law for this matter&rdquo;).
-                    </p>
+                    <p className={s.workspaceSub}>From the record to the argument. Work across your matters, investigate authorities and build a source-grounded research brief.</p>
+                    <div className={s.launchRow}>
+                      <button type="button" className={s.researchLaunch} onClick={() => beginResearch()}>
+                        <Icon name="ScanSearch" size={20} />
+                        <span><strong>Start a research brief</strong><small>Plan, investigate, review the evidence</small></span>
+                        <Icon name="ArrowRight" size={18} />
+                      </button>
+                      <button type="button" className={s.researchLaunchSecondary} onClick={() => beginResearch('')}>
+                        <Icon name="BookOpen" size={20} />
+                        <span><strong>Research library</strong><small>Open past research and sources</small></span>
+                        <Icon name="ArrowRight" size={18} />
+                      </button>
+                    </div>
+                    <div className={s.workspaceRule}><span>MATTER FILES</span><span>Choose the record you want to investigate</span></div>
                   </div>
                   {openDocs.length > 0 && (
                     <button className={s.docReturnBtn} onClick={() => setDocScreen(true)}>
@@ -199,7 +226,7 @@ function ResearchView() {
 
             {/* Floating conversation — same dock as Contracts; the page behind
                 stays clean and everything can minimize out of the way. */}
-            {(messages.length > 0 || isProcessing) && (
+            {!researchWorkspace && (messages.length > 0 || isProcessing) && (
             <FloatingChatDock
               open={chatOpen}
               low={composerCollapsed}
@@ -305,16 +332,15 @@ function ResearchView() {
             )}
 
             {/* Full-page view: the whole composer collapses to a floating pill */}
-            {composerCollapsed && (
+            {!researchWorkspace && composerCollapsed && (
               <button className={s.composerToggle} onClick={() => setComposerCollapsed(false)}>
                 <Icon name="MessageSquarePlus" size={13} /> Composer
               </button>
             )}
 
             {/* Input */}
-            {!composerCollapsed && (
+            {!researchWorkspace && !composerCollapsed && (
           <div className={s.inputSection}>
-            {deepResearchOpen && isAuthenticated && <DeepResearchPanel docFilter={mainDocFilter} />}
             <div className={s.inputWrap}>
               {/* Lock overlay when not authenticated */}
               {!isAuthenticated && (
