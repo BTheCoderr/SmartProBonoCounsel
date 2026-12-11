@@ -227,6 +227,18 @@ async def search_ri_statute(query: str):
     return await fetch_statute(sections[0])
 
 
+async def search_federal_statute(query: str):
+    """Select exactly one explicit Title 35 section from the local archive."""
+    from app.database import AsyncSessionLocal
+    from app.services.legal_sources.govinfo import CHAPTERS, load_federal_section
+
+    matches = re.findall(r"\b35\s+U\.?S\.?C\.?\s*(?:§\s*|section\s+)?(\d+)(?![\d.])", query, flags=re.IGNORECASE)
+    if len(matches) != 1 or matches[0] not in CHAPTERS:
+        raise ValueError("Name exactly one archived section, e.g. 35 U.S.C. § 101")
+    async with AsyncSessionLocal() as session:
+        return await load_federal_section(session, matches[0])
+
+
 async def check_citation(citation: str) -> dict[str, Any]:
     """Treatment-language scan for one reporter citation. Never raises."""
     try:
