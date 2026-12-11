@@ -239,6 +239,47 @@ async def search_federal_statute(query: str):
         return await load_federal_section(session, matches[0])
 
 
+def configured_case_archive():
+    """Only an operator-selected, reviewed RI corpus can enter legal research."""
+    import os
+    from pathlib import Path
+
+    path = os.environ.get("COUNSEL_CASE_ARCHIVE_PATH", "").strip()
+    corpus = os.environ.get("COUNSEL_CASE_ARCHIVE_CORPUS", "").strip()
+    if not path or not corpus.startswith("cap-ri-reviewed-"):
+        return None
+    if not Path(path).is_absolute() or not Path(path).is_file():
+        return None
+    return Path(path), corpus
+
+
+async def search_archived_cases(query: str):
+    """Read the configured public archive; never accept file paths from users."""
+    import asyncio
+    import json
+    from app.services.legal_sources.case_archive import search
+
+    configured = configured_case_archive()
+    if configured is None:
+        raise ValueError("Reviewed historical RI archive is not configured")
+    path, corpus = configured
+    hits = await asyncio.to_thread(search, path, query, corpus=corpus, jurisdiction="US-RI", limit=12)
+    out = []
+    for hit in hits:
+        # Flattened and unattributed records are for retrieval evaluation only.
+        if hit["opinion_type"].lower() not in {"majority", "dissent", "concurrence", "concurring", "per curiam"}:
+            continue
+        if not all(hit[k] for k in ("title", "court", "decision_date", "source_locator")):
+            continue
+        citations = json.loads(hit["citations_json"])
+        if not isinstance(citations, list) or not citations or not all(isinstance(c, str) for c in citations):
+            continue
+        hit["citation"] = citations[0]
+        hit["excerpt"] = best_excerpt(hit["text"], query)
+        out.append(hit)
+    return out[:3]
+
+
 async def check_citation(citation: str) -> dict[str, Any]:
     """Treatment-language scan for one reporter citation. Never raises."""
     try:
