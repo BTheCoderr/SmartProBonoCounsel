@@ -29,8 +29,10 @@ async def run(sections, apply):
 
 
 if __name__ == "__main__":
+    from app.services.legal_sources.ri_statutes import SOURCES
+
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("sections", nargs="+", choices=["12-1-12.1", "12-1.3-2"])
+    parser.add_argument("sections", nargs="+", choices=sorted(SOURCES))
     parser.add_argument("--apply", action="store_true", help="persist; default is rollback")
     args = parser.parse_args()
     asyncio.run(run(list(dict.fromkeys(args.sections)), args.apply))
