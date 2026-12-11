@@ -6,6 +6,7 @@ reviewed public exports; no network calls or model dependencies here.
 """
 from __future__ import annotations
 
+from contextlib import closing
 import hashlib
 import json
 import re
@@ -75,7 +76,7 @@ def normalize_ri_opinions(record: dict) -> list[dict]:
 def ingest(path: Path, records: Iterable[dict]) -> dict:
     """Atomic bounded batch; existing rows never overwritten. Single operator writer."""
     inserted = unchanged = size = count = 0
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         db.executescript(SCHEMA)
         db.execute("BEGIN IMMEDIATE")
         for record in records:
@@ -118,7 +119,7 @@ def search(path: Path, query: str, *, corpus: str, jurisdiction: str | None = No
         return []
     expression = " OR ".join(f'"{term}"' for term in terms)
     uri = path.resolve().as_uri() + "?mode=ro"
-    with sqlite3.connect(uri, uri=True) as db:
+    with closing(sqlite3.connect(uri, uri=True)) as db:
         db.row_factory = sqlite3.Row
         rows = db.execute(
             """SELECT o.*, bm25(opinion_fts, 2.0, 1.0) AS rank
