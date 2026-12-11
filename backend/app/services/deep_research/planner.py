@@ -21,7 +21,8 @@ TOOL_DOCUMENTS = "documents"
 TOOL_CASE_LAW = "case_law"
 TOOL_RI_STATUTES = "ri_statutes"
 TOOL_FEDERAL_STATUTES = "federal_statutes"
-ALL_TOOLS = (TOOL_DOCUMENTS, TOOL_CASE_LAW, TOOL_RI_STATUTES, TOOL_FEDERAL_STATUTES)
+TOOL_ARCHIVED_CASES = "archived_cases"
+ALL_TOOLS = (TOOL_DOCUMENTS, TOOL_CASE_LAW, TOOL_RI_STATUTES, TOOL_FEDERAL_STATUTES, TOOL_ARCHIVED_CASES)
 MIN_SUBQUESTIONS = 3
 
 
@@ -45,6 +46,8 @@ def _tool_lines(available: dict[str, bool]) -> str:
         lines.append('- "ri_statutes": official Rhode Island record-relief statutes; use only for a sub-question explicitly naming section 12-1-12, 12-1-12.1, 12-1-12.2, or 12-1.3-1 through 12-1.3-5, one section per step. Prefix with stored: only when archived text is expressly requested.')
     if available.get(TOOL_FEDERAL_STATUTES, False):
         lines.append('- "federal_statutes": archived 2024 edition Title 35 only; name one section explicitly as 35 U.S.C. § 101, 102, 103 or 112 per step. Do not treat historical text as current law.')
+    if available.get(TOOL_ARCHIVED_CASES, False):
+        lines.append('- "archived_cases": reviewed historical Rhode Island opinions; historical research only, distinguish majority, dissent and concurrence; current treatment not verified.')
     return "\n".join(lines)
 
 
