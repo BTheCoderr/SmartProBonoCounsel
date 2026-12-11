@@ -144,7 +144,12 @@ async def search_case_law(query: str, *, limit: int = CASE_LAW_CANDIDATES) -> li
     (the caller records the error on the step); a failed opinion fetch
     degrades that one hit to its snippet.
     """
-    opinions = await courtlistener_service.search_opinions(query=query, limit=limit, cited_gt=2)
+    search_query, court_ids = scoped_case_query(query)
+    # Do not exclude recently decided authorities merely because they have
+    # not yet accumulated citations.
+    opinions = await courtlistener_service.search_opinions(
+        query=search_query, limit=limit, court_ids=court_ids
+    )
     out: list[dict[str, Any]] = []
     for opinion in (opinions or [])[:limit]:
         text, excerpt_source = await _opinion_excerpt(opinion, query)
@@ -170,6 +175,18 @@ async def search_case_law(query: str, *, limit: int = CASE_LAW_CANDIDATES) -> li
             }
         )
     return rank_case_passages(query, out)
+
+
+def scoped_case_query(query: str) -> tuple[str, list[str] | None]:
+    """Accept an explicit RI state-court prefix in an approved search query.
+
+    Do not infer a jurisdiction from incidental mentions of a state: a
+    comparative or federal-law question may need authorities elsewhere.
+    """
+    match = re.match(r"^\s*court:ri\s+(.+)$", query, flags=re.IGNORECASE | re.DOTALL)
+    if match:
+        return match.group(1).strip(), ["ri"]
+    return query, None
 
 
 def rank_case_passages(query: str, hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
