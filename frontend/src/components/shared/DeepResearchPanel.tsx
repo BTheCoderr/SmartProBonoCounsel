@@ -81,7 +81,7 @@ export function DeepResearchPanel({ docFilter }: DeepResearchPanelProps) {
         <span>
           Documents searched: {scopeLabel}
           {planScope ? ` (${planScope.documents_in_scope} indexed)` : ''}.
-          {planScope && !planScope.case_law_available ? ' Case-law search is unavailable on this server.' : ' Case law is searched on CourtListener.'} RI statute research supports 12-1-12, 12-1-12.1, 12-1-12.2 and 12-1.3-1 through 12-1.3-5.
+          {planScope && !planScope.case_law_available ? ' Case-law search is unavailable on this server.' : ' Case law is searched on CourtListener.'} RI statute research supports 12-1-12, 12-1-12.1, 12-1-12.2 and 12-1.3-1 through 12-1.3-5. Federal archive: 35 U.S.C. §§ 101, 102, 103, 112 (2024 edition; operator ingestion required).
         </span>
       </div>
       {planError && <div className={s.error}>{planError}</div>}
