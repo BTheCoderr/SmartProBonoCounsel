@@ -218,6 +218,12 @@ async def search_ri_statute(query: str):
     ]
     if len(sections) != 1:
         raise ValueError("Choose exactly one supported RI section: 12-1-12.1 or 12-1.3-2.")
+    if query.strip().lower().startswith("stored:"):
+        from app.database import AsyncSessionLocal
+        from app.services.legal_sources.ri_archive import load_archived_statute
+
+        async with AsyncSessionLocal() as session:
+            return await load_archived_statute(session, sections[0])
     return await fetch_statute(sections[0])
 
 
