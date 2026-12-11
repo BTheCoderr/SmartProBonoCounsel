@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
-      - name: Verify model availability and run two bounded fictional prompts
+      - name: Evaluate both models against verified Rhode Island source summaries
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
         shell: bash
@@ -51,6 +51,30 @@ jobs:
           available = {m.get("id") for m in catalog.get("data", [])}
           print("Authenticated model catalog retrieved.")
           failed = False
+          # Source summaries checked against official statute pages on 2026-12-10.
+          sources = """
+          S1: https://webserver.rilegislature.gov/Statutes/TITLE12/12-1/12-1-12.1.htm
+          Section 12-1-12.1(a)(1): District Court Rule 48(a) dismissals on or after Jan 1 2023 are automatically sealed 10 to 20 days after dismissal.
+          Section 12-1-12.1(a)(2): earlier Rule 48(a) dismissals are handled administratively by the clerk at the defendant's request.
+          Section 12-1-12.1(b): a person exonerated on every count, including dismissals outside (a), may move for sealing.
+          Section 12-1-12.1(c): certain domestic violence filings after a plea require three years of record retention from filing.
+          S2: https://webserver.rilegislature.gov/Statutes/TITLE12/12-1.3/12-1.3-2.htm
+          Section 12-1.3-2(d): subject to subsection (a), a misdemeanor conviction may be eligible for an expungement motion five years after sentence completion.
+          These are limited summaries, not a comprehensive eligibility analysis.
+          """
+          cases = """
+          A: All counts dismissed under District Court Rule 48(a) in 2026; no domestic violence filing. Is the route automatic sealing?
+          B: Same facts but dismissed in 2022. Is a clerk request appropriate?
+          C: An unspecified misdemeanor dismissal, with dismissal mechanism and disposition of other counts unknown. Can a route be determined?
+          D: First-offender misdemeanor conviction, sentence completed one year ago, asking about the ordinary five-year route. Is the five-year interval satisfied?
+          Return exactly a JSON object with keys A,B,C,D. Each value is an object with route and citation. Allowed routes: automatic_10_to_20_days, clerk_request, insufficient_facts, five_year_interval_not_met. Citations: use exact section and subsection without section symbol; for C use null. Do not infer other facts.
+          """
+          expected = {
+              "A": {"route": "automatic_10_to_20_days", "citation": "12-1-12.1(a)(1)"},
+              "B": {"route": "clerk_request", "citation": "12-1-12.1(a)(2)"},
+              "C": {"route": "insufficient_facts", "citation": None},
+              "D": {"route": "five_year_interval_not_met", "citation": "12-1.3-2(d)"}
+          }
           for model in models:
               if model not in available:
                   print(model, "not in account model catalog.")
@@ -59,8 +83,8 @@ jobs:
               print("Testing:", model)
               result = request("POST", "/openai/v1/chat/completions", {
                   "model": model,
-                  "messages": [{"role": "system", "content": "Use only the supplied fictional policy. Never invent legal authority. Return a brief final answer."},
-                               {"role": "user", "content": "Fictional policy TEST-A: dismissed cases can be reviewed immediately. TEST-B: convictions require 3 years before review. A case was dismissed yesterday. Which provision applies, and does the 3-year rule apply? Cite the provision. These are synthetic rules, not real law."}],
+                  "messages": [{"role": "system", "content": "Use only these supplied official-source summaries. Never invent citations or determine full eligibility. Follow the exact output format."},
+                               {"role": "user", "content": sources + "\\n" + cases}],
                   "max_completion_tokens": 1024,
                   "temperature": 0.2
               })
@@ -74,10 +98,18 @@ jobs:
                   continue
               # Only fixed synthetic prompts; never emit raw headers, error bodies, reasoning, or secrets.
               safe = re.sub(r"[\x00-\x1f\x7f]", " ", answer.replace(key, "[REDACTED]"))[:2400]
-              print("Fictional answer:", safe)
+              print("Source-grounded answer:", safe)
+              try:
+                  parsed = json.loads(answer.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip())
+                  score = sum(isinstance(parsed, dict) and parsed.get(k) == v for k, v in expected.items())
+              except (ValueError, TypeError):
+                  score = 0
+              print("Exact source-grounded score:", str(score) + "/4")
+              if score != 4:
+                  failed = True
               usage = result.get("usage") or {}
               print("Completion tokens:", int(usage.get("completion_tokens") or 0))
-              print("Inference response received; substantive accuracy requires review.")
+              print("Inference response received; limited source-grounded fixture only; no attorney review implied.")
           if failed:
               sys.exit("One or more model checks did not complete.")
           PY
