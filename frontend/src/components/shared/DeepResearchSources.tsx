@@ -54,6 +54,11 @@ export function DeepResearchSources({ sources, styles }: DeepResearchSourcesProp
                   )}
                 </div>
                 <blockquote className={styles.sourceQuote}>{src.snippet}</blockquote>
+                {src.archive_metadata && <div className={styles.muted}>
+                  <span className={styles.badgeWarn}>Historical {src.archive_metadata.opinion_type} · current treatment unverified</span>
+                  <div>{src.court} · {src.date_filed}</div>
+                  <div>Source: {src.archive_metadata.source_locator}</div>
+                </div>}
                 {src.excerpt_source === 'stored_statute' && <span className={styles.badgeWarn}>Stored text; current law not checked</span>}
                 {src.type === 'statute' && src.fetched_at && <div className={styles.muted}>{src.excerpt_source === 'stored_statute' ? 'Stored snapshot · last observed' : 'Retrieved'} {new Date(src.fetched_at).toLocaleString()}</div>}
                 <div className={styles.sourceMeta}>
