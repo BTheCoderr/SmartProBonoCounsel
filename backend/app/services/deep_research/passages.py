@@ -45,6 +45,8 @@ class Passage:
     date_filed: str | None = None
     score: float | None = None
     sub_question_ids: list[str] = field(default_factory=list)
+    text_sha256: str | None = None
+    fetched_at: str | None = None
 
     def source_entry(self) -> dict[str, Any]:
         """The citation-shaped dict the result carries for this passage."""
@@ -64,6 +66,7 @@ class Passage:
             "date_filed": self.date_filed,
             "score": self.score,
             "sub_question_ids": list(self.sub_question_ids),
+            **({"text_sha256": self.text_sha256, "fetched_at": self.fetched_at} if self.source_type == "statute" else {}),
         }
 
 
