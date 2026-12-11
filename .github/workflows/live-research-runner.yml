@@ -2,7 +2,7 @@ name: Live Counsel research runner
 on:
   push:
     branches: ['integration/groq-courtlistener']
-    paths: ['.github/workflows/live-research-runner.yml']
+    paths: ['.github/workflows/live-research-runner.yml', 'backend/app/services/deep_research/pipeline.py', 'backend/app/services/deep_research/tools.py']
 permissions:
   contents: read
 jobs:
@@ -53,6 +53,9 @@ jobs:
               runner = ResearchRunner(client, config)
               try:
                   result = await asyncio.wait_for(runner.run(question, [{"id":"q1","question":"court:ri expungement","tools":["case_law"]}]), timeout=120)
+              except Exception:
+                  print("Research steps before failure:", json.dumps([s.as_dict() for s in runner.steps])[:6000], flush=True)
+                  raise
               finally:
                   await client.close()
               scope = result["scope"]
