@@ -131,6 +131,8 @@ def _passage_lines(passages: list[Any], budget: int) -> str:
         label = (
             p.title if p.source_type == "document" else f"{p.title} ({p.citation or 'no citation'})"
         )
+        if p.source_type == "statute":
+            label += f"; {p.excerpt_source}; last observed {p.fetched_at}; current legal effect not verified"
         lines.append(f"[{p.ref}] ({p.source_type}: {label}) {p.text[:per_passage]}")
     return "\n\n".join(lines)
 
@@ -311,7 +313,7 @@ class ResearchRunner:
                 f"ri_statute:{statute.section}:{statute.text_sha256}:{offset}",
                 step_id, source_type="statute", title=f"R.I. Gen. Laws § {statute.section}",
                 citation=f"R.I. Gen. Laws § {statute.section}", text=text,
-                excerpt_source="official_statute", url=statute.url,
+                excerpt_source="stored_statute" if statute.retrieval_mode == "stored" else "official_statute", url=statute.url,
                 text_sha256=statute.text_sha256, fetched_at=statute.fetched_at,
             )
             if passage is not None:
