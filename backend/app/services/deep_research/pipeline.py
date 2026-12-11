@@ -32,6 +32,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.config import settings
 from app.services.ai_notice import AI_REVIEW_NOTICE
 from app.services.case_law_research import redact_unverified_case_references
 from app.services.deep_research.passages import (
@@ -180,12 +181,17 @@ def build_synthesis_prompt(question: str, steps: list[StepLog], passages: list[A
 
 
 async def _json_chat(client: Any, prompt: str, temperature: float) -> dict[str, Any]:
+    # Honor the configured output cap for constrained inference providers.
+    budget = {}
+    if settings.llm_max_output_tokens is not None:
+        budget["max_completion_tokens"] = settings.llm_max_output_tokens
     resp = await openai_chat(
         client,
         model=research_model(),
         messages=[{"role": "user", "content": prompt}],
         temperature=temperature,
         response_format={"type": "json_object"},
+        **budget,
     )
     data = json.loads(resp.choices[0].message.content or "{}")
     return data if isinstance(data, dict) else {}
