@@ -6,7 +6,7 @@ interface DeepResearchStepLogProps {
   styles: Record<string, string>;
 }
 
-const TOOL_LABEL: Record<string, string> = { documents: 'firm documents', case_law: 'case law', ri_statutes: 'official RI statute', federal_statutes: 'archived federal statute (2024)' };
+const TOOL_LABEL: Record<string, string> = { documents: 'firm documents', case_law: 'case law', ri_statutes: 'official RI statute', federal_statutes: 'archived federal statute (2024)', archived_cases: 'historical RI opinions' };
 
 /** What each sub-question did: searches, passages, claims and their verification. */
 export function DeepResearchStepLog({ steps, styles }: DeepResearchStepLogProps) {
