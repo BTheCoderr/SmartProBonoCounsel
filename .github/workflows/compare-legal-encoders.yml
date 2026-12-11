@@ -1,0 +1,80 @@
+name: Compare legal retrieval encoders
+on:
+  push:
+    branches: ['integration/groq-courtlistener']
+    paths: ['.github/workflows/compare-legal-encoders.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install transformers==4.56.2 huggingface-hub==0.35.3 safetensors==0.6.2 sentence-transformers==5.1.0
+      - working-directory: backend
+        env:
+          HF_HUB_DISABLE_TELEMETRY: '1'
+        run: |
+          python - <<'PY'
+          import json, urllib.request, time, hashlib
+          from pathlib import Path
+          import numpy as np
+          from huggingface_hub import HfApi, snapshot_download
+          from sentence_transformers import SentenceTransformer
+          from evals.legal_encoder import encode, reciprocal_rank, recall_at_k
+          from app.services.legal_sources.cap_baseline import rank_cases
+          from app.services.legal_sources.cap_fusion import fuse_rankings
+          url = "https://datasets-server.huggingface.co/rows?dataset=common-pile%2Fcaselaw_access_project&config=default&split=train&offset=0&length=24"
+          with urllib.request.urlopen(url, timeout=60) as response:
+              raw = response.read(8000001)
+              assert len(raw) <= 8000000
+          rows = [x["row"] for x in json.loads(raw)["rows"]]
+          assert len(rows) == 24 and all(x["source"] == "Caselaw Access Project" and len(x["text"]) > 100 for x in rows)
+          cases = [{"source_id": x["id"], "text": x["text"][:12000]} for x in rows]
+          ids = [c["source_id"] for c in cases]
+          assert len(set(ids)) == 24
+          print("Corpus response SHA256:", hashlib.sha256(raw).hexdigest(), flush=True)
+          # Known-item probes derived from actual text, not independent relevance judgments.
+          probes = [("international union electrical radio machine workers", "f2d_474/html/0003-01.html")]
+          for case in cases[::4]:
+              words = case["text"].split()
+              query = " ".join(words[20:32])
+              assert query
+              probes.append((query,case["source_id"]))
+          assert all(target in ids for _,target in probes)
+          texts = [q for q,_ in probes] + [c["text"] for c in cases]
+          assert len(texts) <= 32
+          rankings = {"BM25": [[h["case"]["source_id"] for h in rank_cases(q,cases,24)] for q,_ in probes]}
+          for label, model, revision, dims in [
+              ("LegalBERT", "jhu-clsp/LegalBERT-DPR-CLERC-ft", "e8caa122d3b333467f1ca8f88dccc1b16588dc08", 768),
+              ("Granite", "ibm-granite/granite-embedding-30m-english", None, 384),
+          ]:
+              revision = revision or HfApi().model_info(model).sha
+              folder = snapshot_download(model, revision=revision, allow_patterns=["*.json","*.txt","*.safetensors"], max_workers=2)
+              start = time.monotonic()
+              if label == "Granite":
+                  encoder = SentenceTransformer(folder, device="cpu", local_files_only=True, trust_remote_code=False, model_kwargs={"use_safetensors":True})
+                  vectors = encoder.encode(texts, normalize_embeddings=True, batch_size=8)
+              else:
+                  vectors = np.asarray(encode(texts, Path(folder)))
+              assert vectors.shape == (len(texts),dims)
+              assert np.isfinite(vectors).all() and np.allclose(np.linalg.norm(vectors,axis=1),1,atol=0.001)
+              print(label, "revision", revision, "dimensions", dims, "load+encode seconds", round(time.monotonic()-start,2), flush=True)
+              scores = vectors[:len(probes)] @ vectors[len(probes):].T
+              rankings[label] = [[ids[j] for j in sorted(range(len(ids)),key=lambda j:(-float(row[j]),ids[j]))] for row in scores]
+          rankings["Hybrid"] = [fuse_rankings([rankings[k][i] for k in ("BM25","LegalBERT","Granite")],24) for i in range(len(probes))]
+          for name, lists in rankings.items():
+              rr = [reciprocal_rank(r,{target}) for r,(_,target) in zip(lists,probes)]
+              recall = [recall_at_k(r,{target},5) for r,(_,target) in zip(lists,probes)]
+              print(name, "MRR", round(sum(rr)/len(rr),4), "Recall@5", round(sum(recall)/len(recall),4))
+              for i,(r,(_,target)) in enumerate(zip(lists,probes)):
+                  print(name, "probe",i,"target",target,"rank",r.index(target)+1 if target in r else None,"top3",r[:3])
+          print("Completed real model comparison; excerpt-derived known-item probes are not a legal relevance benchmark.")
+          PY
