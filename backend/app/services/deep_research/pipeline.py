@@ -310,7 +310,7 @@ class ResearchRunner:
         for offset in range(0, len(statute.text), PASSAGE_MAX_CHARS - 300):
             text = statute.text[offset:offset + PASSAGE_MAX_CHARS]
             passage = self.store.add(
-                f"ri_statute:{statute.section}:{statute.text_sha256}:{offset}",
+                f"ri_statute:{statute.section}:{statute.text_sha256}:{statute.retrieval_mode}:{offset}",
                 step_id, source_type="statute", title=f"R.I. Gen. Laws § {statute.section}",
                 citation=f"R.I. Gen. Laws § {statute.section}", text=text,
                 excerpt_source="stored_statute" if statute.retrieval_mode == "stored" else "official_statute", url=statute.url,
