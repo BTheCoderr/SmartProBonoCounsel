@@ -313,6 +313,8 @@ class CourtListenerService(CourtListenerClientBase):
                 "html_lawbox",
                 "html_columbia",
                 "xml_harvard",
+                "xml_scan",
+                "html_anon_2020",
             ):
                 text = _html_to_text(data.get(field))
                 if text:
