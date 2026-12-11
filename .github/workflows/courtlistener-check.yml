@@ -1,0 +1,52 @@
+name: CourtListener REST and Groq check
+on:
+  push:
+    branches: ['test/groq-inference']
+    paths: ['.github/workflows/courtlistener-check.yml']
+permissions: {}
+jobs:
+  retrieval:
+    if: github.repository == 'BTheCoderr/SmartProBonoCounsel' && github.ref == 'refs/heads/test/groq-inference'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Retrieve public case metadata and test source attribution
+        env:
+          COURTLISTENER_API_TOKEN: ${{ secrets.COURTLISTENER_API_TOKEN }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os, json, http.client, urllib.parse, sys
+          cl = os.environ.get("COURTLISTENER_API_TOKEN")
+          groq = os.environ.get("GROQ_API_KEY")
+          if not cl or not groq:
+              sys.exit("Required secret missing")
+          def req(host, path, auth, payload=None):
+              c = http.client.HTTPSConnection(host, timeout=35)
+              try:
+                  c.request("POST" if payload else "GET", path, body=json.dumps(payload) if payload else None, headers={"Authorization":auth,"Content-Type":"application/json"})
+                  r = c.getresponse()
+                  print(host, "HTTP", r.status)
+                  if r.status != 200:
+                      sys.exit("Request unsuccessful")
+                  raw = r.read(4000001)
+                  if len(raw)>4000000:
+                      sys.exit("Response too large")
+                  return json.loads(raw)
+              finally:
+                  c.close()
+          data = req("www.courtlistener.com", "/api/rest/v4/clusters/10149838/", "Token "+cl)
+          assert data.get("id")==10149838, "Unexpected cluster"
+          name = data.get("case_name")
+          cites = data.get("citations") or []
+          assert name and cites, "Missing case metadata"
+          citation = cites[0]
+          expected = {"volume":str(citation["volume"]), "reporter":citation["reporter"], "page":str(citation["page"])}
+          print("Retrieved expected public opinion cluster and citation metadata")
+          # Only public bibliographic fields, no client data or credentials.
+          payload = {"model":"qwen/qwen3.8-27b","messages":[{"role":"system","content":"Return only JSON with keys volume, reporter, page, all string values. Copy the supplied public case citation exactly; do not infer holdings."},{"role":"user","content":json.dumps(expected)}],"max_completion_tokens":512,"temperature":0}
+          answer = req("api.groq.com","/openai/v1/chat/completions","Bearer "+groq,payload)["choices"][0]["message"]["content"]
+          parsed = json.loads(answer.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip())
+          assert parsed==expected, "Citation reproduction failed"
+          print("Exact citation reproduction passed")
+          PY
