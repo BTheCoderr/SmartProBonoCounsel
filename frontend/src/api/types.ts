@@ -732,7 +732,7 @@ export interface ReviewTableUpdateInput {
 
 // ==================== Deep Research Types ====================
 
-export type DeepResearchTool = 'documents' | 'case_law' | 'ri_statutes';
+export type DeepResearchTool = 'documents' | 'case_law' | 'ri_statutes' | 'federal_statutes';
 
 export interface DeepResearchSubQuestion {
   id: string;
@@ -858,6 +858,7 @@ export interface DeepResearchResultScope {
   case_law_searched: boolean;
   courtlistener_contacted: boolean;
   ri_statutes_searched?: boolean;
+  federal_statutes_searched?: boolean;
   tool_calls: number;
   tool_call_cap: number;
   passages_collected: number;
