@@ -732,7 +732,7 @@ export interface ReviewTableUpdateInput {
 
 // ==================== Deep Research Types ====================
 
-export type DeepResearchTool = 'documents' | 'case_law' | 'ri_statutes' | 'federal_statutes';
+export type DeepResearchTool = 'documents' | 'case_law' | 'ri_statutes' | 'federal_statutes' | 'archived_cases';
 
 export interface DeepResearchSubQuestion {
   id: string;
@@ -848,6 +848,7 @@ export interface DeepResearchSource {
   quotes_verified: number;
   treatment?: DeepResearchTreatment;
   text_sha256?: string | null;
+  archive_metadata?: { corpus: string; case_id: string; opinion_id: string; opinion_type: string; jurisdiction: string; source_locator: string; precedential_status: string };
   fetched_at?: string | null;
 }
 
@@ -859,6 +860,7 @@ export interface DeepResearchResultScope {
   courtlistener_contacted: boolean;
   ri_statutes_searched?: boolean;
   federal_statutes_searched?: boolean;
+  archived_cases_searched?: boolean;
   tool_calls: number;
   tool_call_cap: number;
   passages_collected: number;
