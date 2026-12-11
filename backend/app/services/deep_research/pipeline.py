@@ -354,7 +354,8 @@ class ResearchRunner:
         added = 0
         for hit in hits:
             metadata = {k: hit[k] for k in ("corpus", "case_id", "opinion_id", "opinion_type",
-                        "jurisdiction", "source_locator", "precedential_status")}
+                        "jurisdiction", "source_locator", "precedential_status", "retrieval_mode",
+                        "retrieval_models", "retrieval_ranks")}
             passage = self.store.add(
                 f"archive:{hit['corpus']}:{hit['case_id']}:{hit['opinion_id']}:{hit['text_sha256']}",
                 step_id, source_type="archived_case", title=hit["title"],
