@@ -819,6 +819,13 @@ export interface DeepResearchStep {
 }
 
 export interface DeepResearchTreatment {
+  method?: string;
+  analysis_basis?: string;
+  total_citing_cases?: number;
+  citing_cases_analyzed?: number;
+  no_negative_language_found?: boolean;
+  notes?: string[];
+  flagged_passages?: { id: number; case_name: string; citation: string[]; court?: string | null; date_filed?: string | null; treatment: string; snippet?: string | null; url?: string | null }[];
   status: 'checked' | 'unavailable' | 'error' | string;
   warning_level?: string;
   is_good_law?: boolean | null;
