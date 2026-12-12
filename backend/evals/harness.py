@@ -293,12 +293,15 @@ class EvalIndex:
 async def build_index(corpus: list[CorpusDocument], directory: str) -> EvalIndex:
     """Index ``corpus`` into a fresh store under ``directory`` through the app's own path."""
     from app.services.rag.service import RAGService
-    from app.services.vectordb import ChromaDB
+    from app.services.vectordb import ChromaDB, SQLiteDB
 
-    kwargs: dict[str, Any] = {"path": os.path.join(directory, "chroma")}
-    if "lexical_path" in inspect.signature(ChromaDB.__init__).parameters:
-        kwargs["lexical_path"] = os.path.join(directory, "lexical.sqlite3")
-    vector_db = ChromaDB(**kwargs)
+    if os.environ.get("VECTOR_DB") == "sqlite":
+        vector_db = SQLiteDB(os.path.join(directory, "vectors.sqlite3"))
+    else:
+        kwargs: dict[str, Any] = {"path": os.path.join(directory, "chroma")}
+        if "lexical_path" in inspect.signature(ChromaDB.__init__).parameters:
+            kwargs["lexical_path"] = os.path.join(directory, "lexical.sqlite3")
+        vector_db = ChromaDB(**kwargs)
     service = RAGService(vector_db=vector_db)
     chunks = 0
     for doc in corpus:
