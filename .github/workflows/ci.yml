@@ -730,6 +730,15 @@ jobs:
         if: failure()
         run: tail -n 200 .journeys/backend.log .journeys/mock-llm.log
 
+      - name: Upload journey backend diagnostics
+        if: failure()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4  # v4
+        with:
+          name: journey-backend-diagnostics
+          path: .journeys/backend.log
+          retention-days: 7
+          include-hidden-files: true
+
       - name: Upload Playwright report
         if: always()
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4  # v4
