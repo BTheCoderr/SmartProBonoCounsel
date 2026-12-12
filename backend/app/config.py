@@ -78,6 +78,8 @@ class Settings(BaseSettings):
     # Require every password account to enrol TOTP MFA before using the API
     # (SSO-only accounts rely on the identity provider's MFA policy).
     require_mfa: bool = False
+    # Hosted installations can require MFA for administrators only.
+    require_admin_mfa: bool = False
 
     # Frontend URL for password reset emails (e.g., https://app.casecite.com)
     frontend_url: str = ""

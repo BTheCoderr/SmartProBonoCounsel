@@ -214,6 +214,7 @@ Not required to boot, but the product does little without them:
 | `VECTOR_DB` | `chroma` | `chroma` (local) or `pinecone` (stores document text with Pinecone) |
 | `TRUSTED_PROXIES` | `127.0.0.1` | Reverse-proxy IP/CIDR — **required behind a proxy** |
 | `REQUIRE_MFA` | `false` | Require every password account to enrol TOTP MFA |
+| `REQUIRE_ADMIN_MFA` | `false` | Require password accounts with the admin role to enrol TOTP MFA; does not cover custom delegated permissions. `REQUIRE_MFA=true` still requires everyone to enroll. |
 | `SESSION_ABSOLUTE_TIMEOUT_HOURS` / `SESSION_IDLE_TIMEOUT_MINUTES` | `8` / `120` | Session lifetime and idle timeout |
 | `ALLOW_REGISTRATION` | `false` | Allow self-service sign-up after the first account |
 | `SENDGRID_API_KEY` | — | Enables password-reset emails (change-password works without it) |

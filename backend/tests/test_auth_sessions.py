@@ -358,6 +358,24 @@ class TestRequireMfa:
             assert client.get("/api/v1/auth/mfa/status", headers=headers).status_code == 200
             assert client.post("/api/v1/auth/mfa/setup", headers=headers).status_code == 200
 
+    @pytest.mark.parametrize("role,required", [("admin", True), ("attorney", False)])
+    def test_admin_only_policy(self, client, users, role, required):
+        _uid, email = users.create(roles=[role])
+        forced = settings.model_copy(update={"require_mfa": False, "require_admin_mfa": True})
+        with patch("app.services.auth.settings", forced):
+            login = _login(client, email)
+            assert login.status_code == 200, login.text
+            assert login.json()["user"]["mfa_enrollment_required"] is required
+            headers = _bearer(login)
+            me = client.get("/api/v1/auth/me", headers=headers)
+            assert me.status_code == 200, me.text
+            assert me.json()["mfa_enrollment_required"] is required
+            result = client.get("/api/v1/auth/sessions", headers=headers)
+            assert result.status_code == (403 if required else 200)
+            if required:
+                assert result.json()["code"] == "mfa_enrollment_required"
+                assert client.get("/api/v1/auth/mfa/status", headers=headers).status_code == 200
+
     def test_off_by_default(self, client, users):
         _uid, email = users.create()
         login = _login(client, email)
@@ -609,6 +627,56 @@ class TestRegistrationGates:
                 json={"email": email, "name": "Probe", "password": PASSWORD},
             )
         assert resp.status_code == 403
+
+    def test_independent_registrations_cannot_read_each_others_documents(self, client, users):
+        from app.routers.auth import user_from_row
+        from app.services.documents import document_service
+
+        from tests.helpers import register_document
+
+        users.create(roles=["admin"])
+        opened = settings.model_copy(update={"debug": False, "allow_registration": True})
+        accounts = []
+        with patch("app.routers.auth.settings", opened):
+            for domain in ("example.com", "example.org"):
+                client.cookies.clear()
+                email = f"signup-{uuid.uuid4().hex}@{domain}"
+                resp = client.post(
+                    "/api/v1/auth/register",
+                    json={"email": email, "name": "Public signup", "password": PASSWORD},
+                )
+                assert resp.status_code == 201, resp.text
+                user = resp.json()["user"]
+                users._created.append(user["id"])
+                assert user["roles"] == ["attorney"]
+                accounts.append((user["id"], _bearer(resp)))
+
+        client.cookies.clear()
+        owner_id, owner_headers = accounts[0]
+        _, other_headers = accounts[1]
+        owner = user_from_row(users.get(owner_id))
+        doc_id = register_document(owner, filename="fictional-private-memo.pdf")
+        try:
+            own = client.get(f"/api/v1/documents/{doc_id}", headers=owner_headers)
+            assert own.status_code == 200, own.text
+            listed = client.get("/api/v1/documents", headers=other_headers)
+            assert listed.status_code == 200, listed.text
+            assert doc_id not in {doc["id"] for doc in listed.json()["documents"]}
+            for suffix in ("", "/content", "/file"):
+                assert (
+                    client.get(f"/api/v1/documents/{doc_id}{suffix}", headers=other_headers)
+                    .status_code
+                    == 404
+                )
+            assert client.delete(
+                f"/api/v1/documents/{doc_id}", headers=other_headers
+            ).status_code == 404
+            assert client.get("/api/v1/admin/users", headers=other_headers).status_code == 403
+            assert client.get(
+                f"/api/v1/documents/{doc_id}", headers=owner_headers
+            ).status_code == 200
+        finally:
+            document_service.documents.pop(doc_id, None)
 
     async def test_first_account_needs_bootstrap_token_in_production(self):
         """On an empty production instance, registration fails closed without the token."""

@@ -642,13 +642,16 @@ def _api_relative_path(request: Request) -> str:
     return path[len(prefix) :] if path.startswith(prefix) else path
 
 
-def mfa_enrollment_required(mfa_enabled: bool, has_password: bool) -> bool:
-    """Whether REQUIRE_MFA obliges this account to enrol before using the API.
+def mfa_enrollment_required(
+    mfa_enabled: bool, has_password: bool, *, is_admin: bool = False
+) -> bool:
+    """Whether the instance's MFA policy obliges this account to enrol.
 
-    SSO-only accounts (no local password) are exempt: their second factor is
-    the identity provider's policy.
+    REQUIRE_MFA applies to every password account; REQUIRE_ADMIN_MFA applies
+    to the admin role only. SSO-only accounts rely on their identity provider.
     """
-    return bool(settings.require_mfa and has_password and not mfa_enabled)
+    required = settings.require_mfa or (settings.require_admin_mfa and is_admin)
+    return bool(required and has_password and not mfa_enabled)
 
 
 async def get_current_user(
@@ -725,7 +728,11 @@ async def get_current_user(
         if token_data.token_version != int(token_version or 0):
             raise HTTPException(status_code=401, detail="Session expired, please sign in again")
         must_change_password = bool(must_change)
-        needs_mfa_enrollment = mfa_enrollment_required(bool(mfa_enabled), pw_hash is not None)
+        needs_mfa_enrollment = mfa_enrollment_required(
+            bool(mfa_enabled),
+            pw_hash is not None,
+            is_admin=UserRole.ADMIN.value in token_data.roles,
+        )
 
     # Enforce session validation.
     # IMPORTANT: resolve the client IP the same way create_session does

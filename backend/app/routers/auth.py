@@ -208,7 +208,9 @@ def user_info(user: User, db_user: DBUser | None = None) -> UserInfo:
         roles=[r.value for r in user.roles],
         mfa_enabled=mfa_enabled,
         must_change_password=bool(db_user.must_change_password) if db_user is not None else False,
-        mfa_enrollment_required=mfa_enrollment_required(mfa_enabled, has_password),
+        mfa_enrollment_required=mfa_enrollment_required(
+            mfa_enabled, has_password, is_admin=UserRole.ADMIN in user.roles
+        ),
     )
 
 
@@ -983,7 +985,9 @@ async def get_current_user_info(
         "must_change_password": bool(db_user.must_change_password)
         if db_user is not None
         else False,
-        "mfa_enrollment_required": mfa_enrollment_required(mfa_enabled, has_password),
+        "mfa_enrollment_required": mfa_enrollment_required(
+            mfa_enabled, has_password, is_admin=UserRole.ADMIN.value in current_user.roles
+        ),
     }
 
 
@@ -1314,7 +1318,9 @@ async def _device_decider(
     if db_user is None and not settings.debug:
         raise UnauthorizedError("Account disabled or deleted")
     if db_user is not None and mfa_enrollment_required(
-        bool(db_user.mfa_enabled), db_user.password_hash is not None
+        bool(db_user.mfa_enabled),
+        db_user.password_hash is not None,
+        is_admin=UserRole.ADMIN.value in current_user.roles,
     ):
         await audit_service.log_event(
             event_type=AuditEventType.ACCESS_DENIED,
