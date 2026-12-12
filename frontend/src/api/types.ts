@@ -837,6 +837,7 @@ export interface DeepResearchTreatment {
 }
 
 export interface DeepResearchSource {
+  authority_metadata?: { court_id: string | null; court_system: string; court_level: string; forum_id: string | null; forum_relationship: string; binding_status: string; notice: string };
   ref: string;
   type: 'document' | 'case_law' | string;
   title: string;
