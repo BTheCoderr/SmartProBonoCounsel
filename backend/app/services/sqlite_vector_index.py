@@ -82,6 +82,37 @@ def _tenant_scope(condition: dict | None) -> bool:
     return isinstance(terms, list) and bool(terms) and all(_tenant_scope(term) for term in terms)
 
 
+
+def _scope_predicate(scope: dict):
+    """Validate the entire filter, then evaluate bound data without SQL generation."""
+    compile_filter(scope)
+
+    def matches(condition, user, matter, document, metadata):
+        for key, value in condition.items():
+            if key in ("$and", "$or"):
+                results = [matches(term, user, matter, document, metadata) for term in value]
+                if not (all(results) if key == "$and" else any(results)):
+                    return False
+                continue
+            actual = {"user_id": user, "matter_id": matter, "document_id": document}.get(
+                key, metadata.get(key)
+            )
+            if isinstance(value, dict):
+                if "$in" in value:
+                    if actual is None or actual not in value["$in"]:
+                        return False
+                elif actual is None or actual != value["$eq"]:
+                    return False
+            elif actual is None or actual != value:
+                return False
+        return True
+
+    def allowed(user, matter, document, metadata):
+        return int(matches(scope, user, matter, document, json.loads(metadata)))
+
+    return allowed
+
+
 class SQLiteVectorIndex:
     """Collection-local embeddings, with exact rather than approximate ranking."""
 
@@ -174,8 +205,9 @@ class SQLiteVectorIndex:
         if not norm:
             raise ValueError("Query embedding has zero norm")
         unit = [v / norm for v in vector]
-        where, params = compile_filter(scope)
+        predicate = _scope_predicate(scope)
         with closing(self._connect()) as db:
+            db.create_function("scope_allowed", 4, predicate, deterministic=True)
             dims = db.execute(
                 "SELECT dimensions FROM collections WHERE name = ?", (collection,)
             ).fetchone()
@@ -187,8 +219,8 @@ class SQLiteVectorIndex:
             # are bound parameters. Filtering takes place before vector ranking.
             cursor = db.execute(
                 "SELECT c.chunk_id,c.text,c.metadata,c.embedding FROM chunks c "
-                f"WHERE c.collection = ? AND ({where})",
-                [collection, *params],
+                "WHERE c.collection = ? AND scope_allowed(c.user_id,c.matter_id,c.document_id,c.metadata)",
+                (collection,),
             )
 
             def scored():
@@ -208,13 +240,15 @@ class SQLiteVectorIndex:
             raise ValueError("user_id or matter_id scope required")
         if not 1 <= limit <= 10000:
             raise ValueError("Invalid limit")
-        where, params = compile_filter(scope)
+        predicate = _scope_predicate(scope)
         with closing(self._connect()) as db:
+            db.create_function("scope_allowed", 4, predicate, deterministic=True)
             rows = db.execute(
                 "SELECT c.chunk_id,c.text,c.metadata FROM chunks c "
-                f"WHERE c.collection = ? AND c.document_id = ? AND ({where}) "
+                "WHERE c.collection = ? AND c.document_id = ? "
+                "AND scope_allowed(c.user_id,c.matter_id,c.document_id,c.metadata) "
                 "ORDER BY json_extract(c.metadata, '$.chunk_index'), c.chunk_id LIMIT ?",
-                [collection, document_id, *params, limit],
+                (collection, document_id, limit),
             )
             return [self._chunk(row) for row in rows]
 
@@ -257,16 +291,18 @@ class SQLiteVectorIndex:
         match = build_match_query(query, phrases or ())
         if not match:
             return []
-        where, params = compile_filter(scope)
+        predicate = _scope_predicate(scope)
         # Filter fragments are generated from a fixed allowlist, with bound values.
         sql = (
             "SELECT c.chunk_id,c.text,c.metadata,bm25(vector_fts,1.0,0.6) AS score "
             "FROM vector_fts JOIN chunks c ON c.rowid=vector_fts.rowid "
-            f"WHERE vector_fts MATCH ? AND c.collection=? AND ({where}) "
+             "WHERE vector_fts MATCH ? AND c.collection=? "
+            "AND scope_allowed(c.user_id,c.matter_id,c.document_id,c.metadata) "
             "ORDER BY score,c.chunk_id LIMIT ?"
         )
         with closing(self._connect()) as db:
-            rows = db.execute(sql, [match, collection, *params, limit])
+            db.create_function("scope_allowed", 4, predicate, deterministic=True)
+            rows = db.execute(sql, (match, collection, limit))
             return [
                 {**self._chunk(row), "bm25": -float(row["score"]), "lexical_rank": i}
                 for i, row in enumerate(rows, 1)
