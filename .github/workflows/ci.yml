@@ -130,9 +130,11 @@ jobs:
           python3 -m unittest discover -s scripts -p test_production_setup.py
           bash -n scripts/prepare_imac_beta.sh
           tmp="$(mktemp -d)"
-          trap 'rm -rf "$tmp"' EXIT
+          test ! -e .env
+          trap 'rm -rf "$tmp"; rm -f .env' EXIT
           python3 scripts/setup_production.py --create-env --domain counsel.example.com --disk-encrypted --env-file "$tmp/test.env"
           python3 scripts/setup_production.py --validate --env-file "$tmp/test.env"
+          cp "$tmp/test.env" .env
           docker compose --env-file "$tmp/test.env" -p smartprobonocounsel -f docker-compose.prod.yml -f docker-compose.imac.yml config --format json | python3 -c '
           import json, sys
           s = json.load(sys.stdin)["services"]
