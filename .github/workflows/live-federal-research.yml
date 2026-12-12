@@ -1,0 +1,98 @@
+name: Live federal archive research
+on:
+  push:
+    branches: ['integration/groq-courtlistener']
+    paths: ['.github/workflows/live-federal-research.yml']
+permissions:
+  contents: read
+jobs:
+  research:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      DEBUG: 'true'
+      DATABASE_URL: sqlite+aiosqlite:///${{ github.workspace }}/federal-research-ci.db
+      OPENAI_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      OPENAI_BASE_URL: https://api.groq.com/openai/v1
+      OPENAI_CHAT_MODEL: qwen/qwen3.8-27b
+      OPENAI_RESEARCH_MODEL: qwen/qwen3.8-27b
+      LLM_MAX_OUTPUT_TOKENS: '450'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r backend/requirements.lock
+      - working-directory: backend
+        run: |
+          python - <<'PY'
+          import asyncio, json, os
+          from unittest.mock import AsyncMock, patch
+          from app.database import AsyncSessionLocal
+          from app.models.legal_sources import LegalSource, LegalSourceSection
+          from app.models.schemas import DeepResearchSubQuestion
+          from app.services.legal_sources.govinfo import fetch_federal_section, archive_federal_section
+          from app.services.deep_research.pipeline import ResearchRunner, RunConfig
+          from app.services.deep_research.passages import verify_claim_quote
+          from app.services.deep_research.tools import search_federal_statute
+          from app.services.llm_clients import make_openai
+
+          async def main():
+              assert os.environ.get("OPENAI_API_KEY")
+              async with AsyncSessionLocal() as session:
+                  conn = await session.connection()
+                  await conn.run_sync(lambda c: LegalSource.__table__.create(c))
+                  await conn.run_sync(lambda c: LegalSourceSection.__table__.create(c))
+                  await session.commit()
+              item = await fetch_federal_section("101")
+              async with AsyncSessionLocal() as session:
+                  await archive_federal_section(session, item)
+                  await session.commit()
+              for invalid in ("101", "35 U.S.C. § 104", "35 U.S.C. § 1010", "35 U.S.C. § 101 and 35 U.S.C. § 102"):
+                  try:
+                      await search_federal_statute(invalid)
+                  except ValueError:
+                      pass
+                  else:
+                      raise AssertionError("Invalid source selection accepted")
+              try:
+                  await search_federal_statute("35 U.S.C. § 102")
+              except ValueError as exc:
+                  assert "not archived" in str(exc)
+              else:
+                  raise AssertionError("Missing section accepted")
+              question = "Under the archived 2024 edition of 35 U.S.C. § 101, what categories of inventions are named? Cite and quote the operative statutory provision."
+              plan = [DeepResearchSubQuestion(id="q1", question=question, tools=["federal_statutes"]).model_dump(mode="json")]
+              client = make_openai(async_=True, max_retries=0, timeout=45)
+              assert client is not None
+              runner = ResearchRunner(client, RunConfig(user_id="ci-public-research", user_keys=None,
+                  document_ids=[], matter_ids=[], concurrency=1, max_tool_calls=1, max_passages=8,
+                  followup_depth=0, citation_check_available=False))
+              try:
+                  with patch("app.services.legal_sources.govinfo.fetch_federal_section", AsyncMock(side_effect=AssertionError("Network statute retrieval forbidden during archive research"))):
+                      result = await asyncio.wait_for(runner.run(question, plan), timeout=120)
+              finally:
+                  await client.close()
+              print("Scope:", json.dumps(result["scope"]), flush=True)
+              print("Verification:", json.dumps(result["verification"]), flush=True)
+              print("Steps:", json.dumps(result["sub_questions"]), flush=True)
+              print("Sources:", json.dumps(result["sources"]), flush=True)
+              print("Answer:", result["answer"], flush=True)
+              assert result["scope"]["federal_statutes_searched"] and not result["scope"]["case_law_searched"]
+              assert result["scope"]["steps_failed"] == 0 and result["scope"]["tool_calls"] == 1
+              assert result["verification"]["quotes_verified"] >= 1
+              assert result["verification"]["quotes_unverified"] == 0 and result["verification"]["invalid_refs_stripped"] == 0
+              assert result["sources"]
+              for source in result["sources"]:
+                  assert source["type"] == "statute" and source["excerpt_source"] == "stored_statute"
+                  assert source["text_sha256"] == item.text_sha256 and source["url"] == item.url
+                  assert "2024 Edition" in source["title"]
+              claims = result["sub_questions"][0]["claims"]
+              assert any(c["verified"] and c["quote"] in item.text and "process" in c["quote"].lower() for c in claims)
+              refs = [p.ref for p in runner.store.all()]
+              assert not verify_claim_quote(runner.store, refs, "FICTIONAL TEST QUOTE NOT IN THE STATUTE")["verified"]
+              print("Federal archive research verified, including fabricated-quote rejection; no current-law or authenticated HTTP claim.")
+          asyncio.run(main())
+          PY

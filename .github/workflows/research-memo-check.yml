@@ -1,0 +1,49 @@
+name: Research memo and quotation verification
+on:
+  push:
+    branches: ['integration/groq-courtlistener']
+    paths: ['.github/workflows/research-memo-check.yml']
+permissions:
+  contents: read
+jobs:
+  quotes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r backend/requirements.lock
+      - working-directory: backend
+        env:
+          DEBUG: 'true'
+        run: |
+          python - <<'PY'
+          from app.services.deep_research.passages import PassageStore, verify_claim_quote
+          store = PassageStore(2)
+          actual = "This synthetic sentence is long enough to trigger the old partial matching fallback."
+          store.add("fixture","q1",source_type="document",text=actual,title="Synthetic fixture")
+          assert verify_claim_quote(store,["P1"],actual)["verified"]
+          assert not verify_claim_quote(store,["P1"],"Invented introduction. "+actual)["verified"]
+          assert not verify_claim_quote(store,["P1"],actual+" Fabricated conclusion.")["verified"]
+          assert verify_claim_quote(store,["P1"],actual.replace("sentence is","sentence\n is"))["verified"]
+          print("Full quote integrity passed; mixed real and fabricated text rejected.")
+          PY
+  frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test -- src/components/shared/researchMemo.test.ts
+      - run: npm run build

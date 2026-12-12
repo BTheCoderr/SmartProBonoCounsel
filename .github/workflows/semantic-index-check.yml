@@ -1,0 +1,57 @@
+name: Independent semantic index verification
+on:
+  push:
+    branches: ['integration/groq-courtlistener']
+    paths: ['.github/workflows/semantic-index-check.yml', 'backend/app/services/legal_sources/semantic_storage.py', 'backend/app/services/legal_sources/semantic_index.py']
+permissions:
+  contents: read
+jobs:
+  index:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - working-directory: backend
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          from hashlib import sha256
+          from app.services.legal_sources.semantic_index import Candidate
+          from app.services.legal_sources.semantic_storage import save, load
+          from app.services.legal_sources.case_archive import ingest, search
+          from app.services.legal_sources.cap_fusion import fuse_rankings
+          with TemporaryDirectory() as folder:
+              path = Path(folder)
+              records = []
+              candidates = []
+              for i, body, vector, jurisdiction in [
+                  ("a", "orchid flower", (0.,1.), "US-RI"),
+                  ("b", "botanical specimen", (1.,0.), "US-RI"),
+                  ("c", "other jurisdiction", (1.,0.), "US-MA")]:
+                  digest = sha256(body.encode()).hexdigest()
+                  records.append(dict(corpus="synthetic",case_id=i,opinion_id="0",opinion_type="unknown",
+                      jurisdiction=jurisdiction,court="",title="",decision_date="",citations_json="[]",
+                      source_locator="synthetic fixture",text_sha256=digest,text=body))
+                  candidates.append(Candidate(i,"synthetic",jurisdiction,digest,vector))
+              ingest(path/"cases.db",records)
+              lexical = search(path/"cases.db","orchid",corpus="synthetic",jurisdiction="US-RI")
+              assert [h["case_id"] for h in lexical] == ["a"]
+              save(path/"vectors.json",candidates,encoder_revision="synthetic-v1")
+              index = load(path/"vectors.json",encoder_revision="synthetic-v1")
+              hits = index.search((1.,0.),corpus="synthetic",jurisdiction="US-RI",encoder_revision="synthetic-v1")
+              assert [h.opinion_id for h in hits] == ["b","a"]
+              assert hits[0].text_sha256 == records[1]["text_sha256"]
+              assert set(fuse_rankings(["a".split(),[h.opinion_id for h in hits]])) == {"a","b"}
+              for revision in ["wrong-revision"]:
+                  try:
+                      load(path/"vectors.json",encoder_revision=revision)
+                  except ValueError:
+                      pass
+                  else:
+                      raise AssertionError("Wrong revision accepted")
+              print("Independent semantic candidate retrieval, persisted snapshot reload, jurisdiction filtering and encoder revision rejection passed. Synthetic vectors only.")
+          PY

@@ -1,0 +1,90 @@
+name: RI statute archive verification
+on:
+  push:
+    branches: ['integration/groq-courtlistener']
+    paths: ['.github/workflows/ri-archive-check.yml']
+permissions:
+  contents: read
+jobs:
+  archive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      DEBUG: 'true'
+      DATABASE_URL: sqlite+aiosqlite:///${{ github.workspace }}/ri-archive-ci.db
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r backend/requirements.lock
+      - working-directory: backend
+        run: |
+          python - <<'PY'
+          import asyncio
+          from dataclasses import replace
+          from hashlib import sha256
+          from unittest.mock import AsyncMock, patch
+          from sqlalchemy import select, func
+          from app.database import AsyncSessionLocal
+          from app.models.legal_sources import LegalSource, LegalSourceSection
+          from app.services.legal_sources.ri_archive import archive_statute, load_archived_statute
+          from app.services.legal_sources.ri_statutes import SOURCES, fetch_statute
+          from app.services.deep_research.pipeline import ResearchRunner, RunConfig
+          from app.services.legal_sources.search import default_source
+
+          async def main():
+              async with AsyncSessionLocal() as session:
+                  conn = await session.connection()
+                  await conn.run_sync(lambda c: LegalSource.__table__.create(c))
+                  await conn.run_sync(lambda c: LegalSourceSection.__table__.create(c))
+                  await session.commit()
+              assert len(SOURCES) == 8
+              snapshots = []
+              for section in sorted(SOURCES):
+                  snapshot = await fetch_statute(section)
+                  print("Fetched official section:", section, len(snapshot.text), snapshot.text_sha256, flush=True)
+                  snapshots.append(snapshot)
+                  await asyncio.sleep(0.5)
+              async with AsyncSessionLocal() as session:
+                  ids = [await archive_statute(session, item) for item in snapshots]
+                  assert [await archive_statute(session, item) for item in snapshots] == ids
+                  await session.commit()
+              async with AsyncSessionLocal() as session:
+                  assert (await session.scalar(select(func.count()).select_from(LegalSourceSection))) == len(SOURCES)
+                  assert await default_source(session) is None
+                  for item in snapshots:
+                      stored = await load_archived_statute(session, item.section)
+                      assert stored.text == item.text and stored.text_sha256 == item.text_sha256
+                      assert stored.retrieval_mode == "stored"
+                      print("Persisted real official text:", stored.section, stored.text_sha256, stored.fetched_at)
+                  try:
+                      await archive_statute(session, replace(snapshots[0], text="tampered"))
+                  except ValueError:
+                      pass
+                  else:
+                      raise AssertionError("Tampered text accepted")
+              # Read from the actual runner without an HTTP fetch or AI call.
+              runner = ResearchRunner(None, RunConfig(user_id="ci", user_keys=None,
+                  document_ids=[], matter_ids=[], max_passages=10))
+              with patch("app.services.deep_research.tools.fetch_statute", AsyncMock(side_effect=AssertionError("network prohibited"))):
+                  assert await runner._ri_statute_tool("q1", "stored: 12-1.3-2") > 0
+              for passage in runner.store.all():
+                  assert passage.excerpt_source == "stored_statute"
+                  expected = next(s for s in snapshots if s.section == "12-1.3-2")
+                  assert passage.text_sha256 == expected.text_sha256
+                  assert passage.text in expected.text
+              print("Verified duplicate prevention, tamper rejection, persisted official text and offline research retrieval.")
+              # Synthetic revision exercise, rolled back, never used for legal analysis.
+              old = snapshots[0]
+              fixture = old.text + " [SYNTHETIC TEST REVISION ONLY]"
+              async with AsyncSessionLocal() as session:
+                  changed = replace(old, text=fixture, text_sha256=sha256(fixture.encode()).hexdigest())
+                  assert await archive_statute(session, changed) != ids[0]
+                  assert (await session.scalar(select(func.count()).select_from(LegalSourceSection))) == len(SOURCES) + 1
+                  await session.rollback()
+              print("Distinct revisions coexist; synthetic revision rolled back.")
+          asyncio.run(main())
+          PY

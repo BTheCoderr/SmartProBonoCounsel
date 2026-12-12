@@ -1,0 +1,34 @@
+name: Offline legal retrieval checks
+on:
+  push:
+    branches: ['integration/groq-courtlistener']
+    paths: ['.github/workflows/offline-retrieval-check.yml', 'backend/app/services/legal_sources/cap*.py', 'backend/evals/legal_encoder.py', 'backend/tests/test_cap.py']
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pytest==8.3.5
+      - working-directory: backend
+        run: |
+          python -m pytest --noconftest tests/test_cap.py -q
+          python - <<'PY'
+          from app.services.legal_sources.cap_baseline import rank_cases
+          from app.services.legal_sources.cap_fusion import fuse_rankings
+          from evals.legal_encoder import reciprocal_rank, recall_at_k
+          cases = [{"source_id":"1","text":"dismissal sealing criminal record"},{"source_id":"2","text":"contract damages breach"}]
+          ranked = [x["case"]["source_id"] for x in rank_cases("sealing dismissal", cases)]
+          assert ranked == ["1"]
+          assert fuse_rankings([ranked, ["2","1"]])[0] == "1"
+          assert reciprocal_rank(ranked, {"1"}) == 1
+          assert recall_at_k(ranked, {"1"}, 1) == 1
+          print("Offline retrieval and ranking metrics passed")
+          PY

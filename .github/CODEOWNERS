@@ -1,0 +1,24 @@
+# Modified from CaseCite by the SmartProBono Counsel project; upstream copyright 2026 Thomas Unise. See LICENSE and NOTICE.md.
+# Counsel maintenance; review enforcement must be configured independently.
+# Code ownership for review routing (change management).
+# GitHub requests review from the owners below on every PR. That only becomes a
+# REQUIREMENT once branch protection on `main` is configured to require
+# CODEOWNERS review + passing CI before merge (repository setting, not in this
+# file — see CONTRIBUTING.md). With a single owner, the owner's own PRs cannot
+# be code-owner-reviewed; add a second maintainer before relying on this as a
+# two-person control.
+
+# Default owner for everything.
+*                           @BTheCoderr
+
+# Security-sensitive areas warrant extra scrutiny.
+/backend/app/middleware/    @BTheCoderr
+/backend/app/services/auth.py        @BTheCoderr
+/backend/app/services/encryption.py  @BTheCoderr
+/backend/app/services/key_storage.py @BTheCoderr
+/backend/app/routers/auth.py         @BTheCoderr
+/backend/app/utils/safe_fetch.py     @BTheCoderr
+/backend/migrations/        @BTheCoderr
+/.github/                   @BTheCoderr
+/Dockerfile                 @BTheCoderr
+/docker-compose*.yml        @BTheCoderr

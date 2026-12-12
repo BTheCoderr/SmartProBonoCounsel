@@ -1,0 +1,34 @@
+name: GovInfo live credential check
+on:
+  push:
+    branches: ['integration/groq-courtlistener']
+    paths: ['.github/workflows/govinfo-check.yml']
+permissions: {}
+jobs:
+  govinfo:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - env:
+          GOVINFO_API_KEY: ${{ secrets.GOVINFO_API_KEY }}
+        run: |
+          python - <<'PY'
+          import os, json, http.client
+          key = os.environ.get("GOVINFO_API_KEY")
+          assert key, "Missing GOVINFO_API_KEY"
+          conn = http.client.HTTPSConnection("api.govinfo.gov", timeout=30)
+          try:
+              conn.request("GET", "/packages/USCODE-2023-title35/summary", headers={"X-Api-Key": key, "Accept": "application/json"})
+              response = conn.getresponse()
+              print("GovInfo HTTP", response.status)
+              assert response.status == 200, "GovInfo request failed"
+              body = response.read(1048577)
+              assert len(body) <= 1048576
+              data = json.loads(body)
+              assert data.get("packageId") == "USCODE-2023-title35"
+              assert data.get("title")
+              print("Verified package:", data["packageId"])
+              print("Official title:", data["title"])
+          finally:
+              conn.close()
+          PY

@@ -1,0 +1,83 @@
+name: Historical opinion archive verification
+on:
+  push:
+    branches: ['integration/groq-courtlistener']
+    paths: ['.github/workflows/case-archive-check.yml', 'backend/app/services/legal_sources/case_archive.py']
+permissions:
+  contents: read
+jobs:
+  archive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - working-directory: backend
+        run: |
+          python - <<'PY'
+          import hashlib, json, tempfile, urllib.request
+          from pathlib import Path
+          from dataclasses import dataclass
+          from app.services.legal_sources.case_archive import ingest, search, normalize_ri_opinions
+
+          url = "https://datasets-server.huggingface.co/rows?dataset=common-pile%2Fcaselaw_access_project&config=default&split=train&offset=0&length=24"
+          with urllib.request.urlopen(url, timeout=60) as response:
+              raw = response.read(8000001)
+          assert len(raw) <= 8000000
+          digest = hashlib.sha256(raw).hexdigest()
+          print("CAP-derived dataset response hash:", digest, flush=True)
+          rows = [x["row"] for x in json.loads(raw)["rows"]]
+          assert len(rows) == 24
+          corpus = "cap-derived-eval-" + digest
+          records = []
+          for row in rows:
+              assert row["source"] == "Caselaw Access Project" and len(row["text"]) > 100
+              text = row["text"]
+              records.append(dict(corpus=corpus, case_id=row["id"], opinion_id="flattened",
+                  opinion_type="unknown", jurisdiction="unknown", court="", title="", decision_date="",
+                  citations_json="[]", source_locator=url + " [row " + row["id"] + "]",
+                  text=text, text_sha256=hashlib.sha256(text.encode()).hexdigest()))
+          assert len(set(r["case_id"] for r in records)) == 24
+          with tempfile.TemporaryDirectory() as folder:
+              path = Path(folder) / "cases.sqlite"
+              assert ingest(path, records) == {"inserted":24,"unchanged":0}
+              assert ingest(path, records) == {"inserted":0,"unchanged":24}
+              print("24 real flattened CAP-derived records persisted and duplicate import prevented.")
+              hits = search(path, "international union electrical radio machine workers", corpus=corpus, limit=5)
+              assert any(r["case_id"] == "f2d_474/html/0003-01.html" for r in hits)
+              assert all(r["precedential_status"] == "unverified" for r in hits)
+              assert search(path, "international union", corpus=corpus, jurisdiction="US-RI") == []
+              print("Real known-item retrieval:", [r["case_id"] for r in hits])
+              fixture = {"id":123,"jurisdiction":{"slug":"ri"},"name_abbreviation":"Synthetic test only",
+                  "court":{"name":"Synthetic court"},"decision_date":"2000-01-01","citations":[],
+                  "casebody":{"data":{"opinions":[{"type":"majority","text":"synthetic orchid majority"},
+                  {"type":"dissent","text":"synthetic magnolia dissent"}]}}}
+              opinions = normalize_ri_opinions(fixture)
+              assert len(opinions)==2 and opinions[0]["opinion_type"]=="majority" and opinions[1]["opinion_type"]=="dissent"
+              assert ingest(path, opinions)["inserted"] == 2
+              matches = search(path,"magnolia",corpus="cap-ri-structured",jurisdiction="US-RI")
+              assert len(matches)==1 and matches[0]["opinion_type"]=="dissent"
+              # A failed batch must roll back earlier successful inserts.
+              bad = dict(opinions[0], case_id="124",text="tampered")
+              new = dict(opinions[0], case_id="125")
+              try:
+                  ingest(path,[new,bad])
+              except ValueError:
+                  pass
+              else:
+                  raise AssertionError("Tampered text was accepted")
+              assert not any(r["case_id"]=="125" for r in search(path,"orchid",corpus="cap-ri-structured"))
+              changed = dict(opinions[0], text="changed opinion",text_sha256=hashlib.sha256(b"changed opinion").hexdigest())
+              try:
+                  ingest(path,[changed])
+              except ValueError:
+                  pass
+              else:
+                  raise AssertionError("Existing opinion overwritten")
+              print("Structured fixture: opinion separation, jurisdiction/corpus filtering, atomic rollback and conflict rejection passed.")
+              print("Historical archive verified in isolated CI; flattened records not approved for live legal analysis.")
+          PY

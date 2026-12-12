@@ -1,0 +1,68 @@
+name: Authority and live citation evidence
+on:
+  push:
+    branches: ['integration/groq-courtlistener']
+    paths: ['.github/workflows/authority-evidence-check.yml']
+permissions:
+  contents: read
+jobs:
+  authority:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - working-directory: backend
+        run: |
+          python - <<'PY'
+          from app.services.legal_sources.authority import authority_metadata, citation_relationships
+          assert authority_metadata("ri")["forum_relationship"] == "unknown"
+          assert authority_metadata("ca1",forum_id="rid")["forum_relationship"] == "higher_court_in_mapped_hierarchy"
+          assert authority_metadata("mass",forum_id="ri")["forum_relationship"] == "different_court_system"
+          assert authority_metadata("ri",forum_id="ri")["forum_relationship"] == "same_court"
+          assert authority_metadata("unknown",forum_id="ri")["court_level"] == "unknown"
+          assert authority_metadata("scotus",forum_id="rid")["binding_status"] == "undetermined"
+          flagged = {"id":2,"context_found":True,"snippet":"Synthetic review evidence","treatment":"caution"}
+          edges = citation_relationships(1,[flagged,flagged,dict(flagged,id=1),dict(flagged,id=3,context_found=False)])
+          assert len(edges)==1 and edges[0]["from_cluster_id"]==2 and edges[0]["to_cluster_id"]==1
+          assert edges[0]["validity"]=="undetermined"
+          print("Structural authority classification and bounded citation relationship tests passed; synthetic fixtures.")
+          PY
+  live-citation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r backend/requirements.lock
+      - working-directory: backend
+        env:
+          DEBUG: 'true'
+          COURTLISTENER_API_TOKEN: ${{ secrets.COURTLISTENER_API_TOKEN }}
+        run: |
+          python - <<'PY'
+          import asyncio, json, os
+          from app.services.deep_research.tools import check_citation
+          async def main():
+              assert os.environ.get("COURTLISTENER_API_TOKEN")
+              result = await check_citation("410 U.S. 113")
+              print("Live scan summary:",json.dumps({k:v for k,v in result.items() if k not in ("flagged_passages","citation_relationships")}),flush=True)
+              assert result["status"]=="checked" and result["analysis_basis"]=="language_near_citation"
+              assert "roe" in result["case_name"].lower() and "wade" in result["case_name"].lower()
+              assert result["citing_cases_analyzed"]>0 and result["is_good_law"] is None
+              assert result["flagged_passages"] and result["citation_relationships"]
+              for edge in result["citation_relationships"]:
+                  assert edge["validity"]=="undetermined" and edge["from_cluster_id"]!=edge["to_cluster_id"]
+                  assert any(p["id"]==edge["from_cluster_id"] and p["context_found"] for p in result["flagged_passages"])
+              print("Live citation evidence edges:",len(result["citation_relationships"]),flush=True)
+              print("Live CourtListener citation scan returned citing evidence; no authoritative validity conclusion.")
+          asyncio.run(main())
+          PY

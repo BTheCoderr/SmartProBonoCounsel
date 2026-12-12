@@ -1,0 +1,68 @@
+name: GovInfo federal statute archive
+on:
+  push:
+    branches: ['integration/groq-courtlistener']
+    paths: ['.github/workflows/govinfo-text-check.yml', 'backend/app/services/legal_sources/govinfo.py']
+permissions:
+  contents: read
+jobs:
+  archive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      DEBUG: 'true'
+      DATABASE_URL: sqlite+aiosqlite:///${{ github.workspace }}/govinfo-ci.db
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r backend/requirements.lock
+      - working-directory: backend
+        run: |
+          python - <<'PY'
+          import asyncio
+          from dataclasses import replace
+          from sqlalchemy import select, func
+          from app.database import AsyncSessionLocal
+          from app.models.legal_sources import LegalSource, LegalSourceSection
+          from app.services.legal_sources.govinfo import CHAPTERS, fetch_federal_section, archive_federal_section
+          from app.services.legal_sources.search import default_source, search_sections
+
+          async def main():
+              async with AsyncSessionLocal() as session:
+                  conn = await session.connection()
+                  await conn.run_sync(lambda c: LegalSource.__table__.create(c))
+                  await conn.run_sync(lambda c: LegalSourceSection.__table__.create(c))
+                  await session.commit()
+              sections = []
+              for number in CHAPTERS:
+                  snapshot = await fetch_federal_section(number)
+                  sections.append(snapshot)
+                  print("Official federal section:", number, len(snapshot.text), snapshot.text_sha256, flush=True)
+                  await asyncio.sleep(0.5)
+              async with AsyncSessionLocal() as session:
+                  ids = [await archive_federal_section(session, item) for item in sections]
+                  assert [await archive_federal_section(session, item) for item in sections] == ids
+                  await session.commit()
+              async with AsyncSessionLocal() as session:
+                  assert await session.scalar(select(func.count()).select_from(LegalSourceSection)) == 4
+                  assert await default_source(session) is None
+                  for item, source_id in zip(sections, ids):
+                      source = await session.get(LegalSource, source_id)
+                      hits = await search_sections(session, source, item.section)
+                      assert len(hits) == 1
+                      row = hits[0][0]
+                      assert row.text == item.text and row.text_sha256 == item.text_sha256 and row.url == item.url
+                      print("Persisted and searchable:", row.title, row.text_sha256, flush=True)
+                  try:
+                      await archive_federal_section(session, replace(sections[0], text="tampered"))
+                  except ValueError:
+                      pass
+                  else:
+                      raise AssertionError("Tampered source accepted")
+              print("Federal text archive verified: 4 sections; idempotence, retrieval, hash and source isolation passed.")
+          asyncio.run(main())
+          PY

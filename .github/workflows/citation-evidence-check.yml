@@ -1,0 +1,57 @@
+name: Citation evidence verification
+on:
+  push:
+    branches: ['integration/groq-courtlistener']
+    paths: ['.github/workflows/citation-evidence-check.yml']
+permissions:
+  contents: read
+jobs:
+  evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r backend/requirements.lock
+      - working-directory: backend
+        env:
+          DEBUG: 'true'
+        run: |
+          python - <<'PY'
+          import asyncio
+          from unittest.mock import AsyncMock, patch
+          from app.services.courtlistener import CourtListenerService, CitationValidation, CitingOpinion, CitationTreatment
+          from app.services.deep_research.tools import check_citation
+
+          async def main():
+              service = CourtListenerService()
+              assert service._result_matches("410 U.S. 113", {"citation":["410 US 113"]})
+              assert not service._result_matches("410 U.S. 113", {"citation":["410 U.S. 1130"]})
+              assert not service._result_matches("410 U.S. 113", {"citation":["1410 U.S. 113"]})
+              # Synthetic response tests evidence serialization, not real case treatment.
+              flagged = CitingOpinion(id=123,case_name="Synthetic citing opinion",citation=["Synthetic citation"],
+                  treatment=CitationTreatment.CAUTION,context_found=True,snippet="Synthetic distinguished language.")
+              base = dict(case_id=1,case_name="Synthetic target",citation="410 U.S. 113",
+                  is_good_law=None,warning_level="caution",analysis_basis="language_near_citation",
+                  total_citing_cases=20,citing_cases_analyzed=3,notes=["Synthetic scan; not an editorial citator."])
+              response = CitationValidation(**base,caution_citations=[flagged])
+              with patch("app.services.deep_research.tools.courtlistener_service.validate_citation", AsyncMock(return_value=response)):
+                  result = await check_citation("410 U.S. 113")
+              assert result["status"]=="checked" and result["is_good_law"] is None
+              assert result["flagged_passages"][0]["snippet"]==flagged.snippet
+              assert result["total_citing_cases"]==20 and result["citing_cases_analyzed"]==3
+              clean = CitationValidation(**{**base,"is_good_law":True,"warning_level":"none"})
+              with patch("app.services.deep_research.tools.courtlistener_service.validate_citation", AsyncMock(return_value=clean)):
+                  result = await check_citation("410 U.S. 113")
+              assert result["is_good_law"] is None and result["no_negative_language_found"]
+              unknown = CitationValidation(**{**base,"analysis_basis":"citing_lookup_failed","warning_level":"unknown"})
+              with patch("app.services.deep_research.tools.courtlistener_service.validate_citation", AsyncMock(return_value=unknown)):
+                  result = await check_citation("410 U.S. 113")
+              assert result["status"]=="undetermined" and not result["no_negative_language_found"]
+              print("Exact citation identity, flagged passage serialization, scan coverage and undetermined validity passed; synthetic fixtures only.")
+          asyncio.run(main())
+          PY
