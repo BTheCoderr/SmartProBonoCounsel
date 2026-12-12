@@ -114,6 +114,7 @@ class Settings(BaseSettings):
     hosted_account_daily_request_limit: int = Field(default=0, ge=0)
     hosted_global_daily_request_limit: int = Field(default=0, ge=0)
     hosted_daily_signup_limit: int = Field(default=0, ge=0)
+    hosted_browser_daily_signup_limit: int = Field(default=0, ge=0)
     hosted_daily_research_limit: int = Field(default=0, ge=0)
     hosted_daily_upload_limit: int = Field(default=0, ge=0)
     hosted_max_file_bytes: int = Field(default=0, ge=0)

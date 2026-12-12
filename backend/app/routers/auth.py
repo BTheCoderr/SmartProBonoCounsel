@@ -315,6 +315,7 @@ async def register(
     from app.services.passwords import hash_password
 
     email = body.email.lower().strip()
+    signup_cookie = None
 
     async with _registration_lock:
         # The very first account on a fresh install becomes the admin so there is
@@ -373,11 +374,26 @@ async def register(
 
         # The operator's first-account bootstrap is exempt. Subsequent signup
         # admissions are capped across IPs and workers before password hashing.
-        if user_count and settings.hosted_daily_signup_limit:
-            from app.services.hosted_quota import consume_daily_quota
+        if user_count and (
+            settings.hosted_daily_signup_limit or settings.hosted_browser_daily_signup_limit
+        ):
+            from app.services.hosted_quota import (
+                SIGNUP_COOKIE_NAME,
+                consume_daily_quota,
+                signup_browser_identity,
+            )
 
+            browser_id = ""
+            if settings.hosted_browser_daily_signup_limit:
+                browser_id, signup_cookie = signup_browser_identity(
+                    request.cookies.get(SIGNUP_COOKIE_NAME), settings.secret_key
+                )
             await asyncio.to_thread(
-                consume_daily_quota, "signup", "", 0, settings.hosted_daily_signup_limit
+                consume_daily_quota,
+                "signup",
+                browser_id,
+                settings.hosted_browser_daily_signup_limit,
+                settings.hosted_daily_signup_limit,
             )
 
         # PBKDF2 (600k iterations) is CPU-bound — run it off the event loop.
@@ -403,6 +419,16 @@ async def register(
 
     user = user_from_row(db_user)
     access_token = start_session(request, response, user)
+    if signup_cookie is not None:
+        response.set_cookie(
+            "counsel_signup_browser",
+            signup_cookie,
+            max_age=86400,
+            httponly=True,
+            secure=cookie_secure(request),
+            samesite="lax",
+            path=f"{settings.api_prefix}/auth/register",
+        )
 
     await audit_service.log_event(
         event_type=AuditEventType.USER_CREATE,

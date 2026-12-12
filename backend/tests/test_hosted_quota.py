@@ -55,6 +55,7 @@ def test_real_redis_atomic_account_and_global_quota():
         assert sum(pool.map(admit, [f"other-{i}" for i in range(12)])) == 3
     assert admit("another") is False
 
+
 @pytest.mark.asyncio
 async def test_pending_jobs_share_one_account_slot(monkeypatch):
     import asyncio
@@ -122,7 +123,17 @@ async def test_ingestion_limits_count_original_bytes_and_imports(monkeypatch):
     underlying.assert_not_awaited()
     quota.assert_not_called()
     await service.upload_and_index(
-        b"x" * 5, "x.txt", "text/plain", "alice", source=ConnectorType.LOCAL
+        b"x" * 5, "x.txt", "text/plain", "alice", source=ConnectorType.GOOGLE_DRIVE
     )
     quota.assert_called_once_with("upload", "alice", 5, 0)
     underlying.assert_awaited_once()
+
+def test_signup_browser_cookie_is_signed_and_reused():
+    secret = "unit-test-signing-key"
+    identity, token = hosted_quota.signup_browser_identity(None, secret)
+    assert hosted_quota.signup_browser_identity(token, secret) == (identity, token)
+    other_id, other_token = hosted_quota.signup_browser_identity(token, "different-key")
+    assert other_id != identity
+    assert other_token != token
+    tampered = token[:-1] + ("0" if token[-1] != "0" else "1")
+    assert hosted_quota.signup_browser_identity(tampered, secret)[0] != identity

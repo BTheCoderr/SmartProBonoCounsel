@@ -8,6 +8,7 @@ not active simply because this document exists.
 HOSTED_ACCOUNT_DAILY_REQUEST_LIMIT=500
 HOSTED_GLOBAL_DAILY_REQUEST_LIMIT=5000
 HOSTED_DAILY_SIGNUP_LIMIT=25
+HOSTED_BROWSER_DAILY_SIGNUP_LIMIT=2
 HOSTED_DAILY_RESEARCH_LIMIT=15
 HOSTED_DAILY_UPLOAD_LIMIT=5
 HOSTED_MAX_FILE_BYTES=10485760
@@ -27,7 +28,10 @@ admission. Storage is original-file bytes at ingestion, not derived index
 or database storage. A replacement must fit alongside its predecessor.
 Job polling, deletion and recovery are exempt from the general request
 ceiling. Existing IP-based limits still apply. Account limits cannot be
-reset by clearing browser cookies.
+reset by clearing browser cookies. The supplementary signup cookie uses a random,
+signed daily identifier, is HttpOnly and first-party, and is not an authentication
+credential or a fingerprint. Clearing it can bypass that browser-only layer,
+not the global, account or existing IP limits.
 
 Keep public registration off until verified-email registration, anti-abuse
 and cross-account checks have passed. Keep server-paid keys disabled; user

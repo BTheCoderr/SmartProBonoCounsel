@@ -220,6 +220,7 @@ Not required to boot, but the product does little without them:
 | `HOSTED_ACCOUNT_DAILY_REQUEST_LIMIT` | `0` | Per-account authenticated non-auth API admissions per UTC day (0 disables) |
 | `HOSTED_GLOBAL_DAILY_REQUEST_LIMIT` | `0` | Instance-wide authenticated non-auth API admissions per UTC day (0 disables) |
 | `HOSTED_DAILY_SIGNUP_LIMIT` | `0` | Instance-wide signup admissions per UTC day, excluding first admin bootstrap (0 disables) |
+| `HOSTED_BROWSER_DAILY_SIGNUP_LIMIT` | `0` | Signup admissions per signed daily first-party browser cookie (supplementary; cookies can be cleared) |
 | `HOSTED_DAILY_RESEARCH_LIMIT` | `0` | Per-account chat, deep research plan/run and strategy brief POST admissions per UTC day |
 | `HOSTED_DAILY_UPLOAD_LIMIT` | `0` | Per-account ingestion attempts per UTC day, including cloud imports |
 | `HOSTED_MAX_FILE_BYTES` | `0` | Maximum original file bytes across ingestion sources |

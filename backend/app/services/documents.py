@@ -569,7 +569,7 @@ class DocumentService:
         matter_id: str | None = None,
     ) -> Document:
         """Apply hosted limits to every ingestion source before writing a file."""
-        kwargs = dict(
+        kwargs: dict[str, Any] = dict(
             file_content=file_content,
             filename=filename,
             content_type=content_type,

@@ -1,10 +1,34 @@
 """Atomic Redis-backed hosted admission quotas (no browser fingerprinting)."""
 
+import hmac
+import re
+import secrets
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 
 from app.exceptions import RateLimitedError, ServiceUnavailableError
 from app.redis_utils import RedisError, require_redis
+
+SIGNUP_COOKIE_NAME = "counsel_signup_browser"
+
+
+def signup_browser_identity(cookie: str | None, secret_key: str) -> tuple[str, str]:
+    """Return a daily anonymous id and its signed cookie; no fingerprint or PII."""
+    day = datetime.now(UTC).date().isoformat()
+
+    def sign(identity: str) -> str:
+        message = f"counsel-signup-browser-v1:{day}:{identity}"
+        return hmac.new(secret_key.encode(), message.encode(), sha256).hexdigest()
+
+    if cookie and len(cookie) == 97:
+        identity, _, signature = cookie.partition(".")
+        if re.fullmatch(r"[0-9a-f]{32}", identity) and re.fullmatch(r"[0-9a-f]{64}", signature):
+            if hmac.compare_digest(sign(identity), signature):
+                return identity, cookie
+
+    identity = secrets.token_hex(16)
+    return identity, f"{identity}.{sign(identity)}"
+
 
 # Both counters are checked and incremented in one Redis operation. Rejected
 # admissions never increment either counter. Keys share a Redis hash slot.

@@ -678,6 +678,40 @@ class TestRegistrationGates:
         finally:
             document_service.documents.pop(doc_id, None)
 
+    def test_signup_cookie_applies_across_independent_accounts(self, client, users):
+        users.create(roles=["admin"])
+        opened = settings.model_copy(
+            update={
+                "debug": False,
+                "allow_registration": True,
+                "hosted_browser_daily_signup_limit": 2,
+                "hosted_daily_signup_limit": 25,
+            }
+        )
+        with (
+            patch("app.routers.auth.settings", opened),
+            patch("app.services.hosted_quota.consume_daily_quota") as consume,
+        ):
+            for _ in range(2):
+                email = f"signup-browser-{uuid.uuid4().hex}@example.com"
+                resp = client.post(
+                    "/api/v1/auth/register",
+                    json={"email": email, "name": "Browser test", "password": PASSWORD},
+                )
+                assert resp.status_code == 201, resp.text
+                users._created.append(resp.json()["user"]["id"])
+                assert resp.cookies.get("counsel_signup_browser")
+                assert any(
+                    "HttpOnly" in value and "counsel_signup_browser=" in value
+                    for value in resp.headers.get_list("set-cookie")
+                )
+            assert consume.call_count == 2
+            first, second = [call.args for call in consume.call_args_list]
+            assert first == second
+            assert first[0] == "signup"
+            assert first[1]
+            assert first[2:] == (2, 25)
+
     async def test_first_account_needs_bootstrap_token_in_production(self):
         """On an empty production instance, registration fails closed without the token."""
         from app.models.schemas import RegisterRequest
