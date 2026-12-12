@@ -1,4 +1,5 @@
 import { Icon } from './Icon';
+import { downloadResearchMemo } from './researchMemo';
 import { MessageMarkdown } from './MessageMarkdown';
 import { AiNotice } from './AiNotice';
 import { DeepResearchSources } from './DeepResearchSources';
@@ -22,7 +23,7 @@ export function verificationLine(result: DeepResearchResultData): string {
   if (v.quotes_unverified) parts.push(`${v.quotes_unverified} could not be located and ${v.quotes_unverified === 1 ? 'is' : 'are'} marked unverified`);
   if (v.invalid_refs_stripped) parts.push(`${v.invalid_refs_stripped} reference${v.invalid_refs_stripped === 1 ? '' : 's'} to no real source ${v.invalid_refs_stripped === 1 ? 'was' : 'were'} removed`);
   if (v.case_references_removed.length) parts.push(`${v.case_references_removed.length} unsupported case name${v.case_references_removed.length === 1 ? '' : 's'} redacted`);
-  if (v.citations_checked) parts.push(`${v.citations_checked} cited authorit${v.citations_checked === 1 ? 'y' : 'ies'} checked for negative treatment`);
+  if (v.citations_checked) parts.push(`${v.citations_checked} cited authorit${v.citations_checked === 1 ? 'y' : 'ies'} submitted for treatment scanning`);
   return parts.join('; ') + '.';
 }
 
@@ -37,6 +38,7 @@ export function DeepResearchResult({ result, run, showSteps, onToggleSteps, onCl
           <span>Answer</span>
           {run?.created_at && <span className={styles.muted}>{new Date(run.created_at).toLocaleString()}</span>}
         </div>
+        <button type="button" className={styles.linkBtn} onClick={() => downloadResearchMemo(result)}>Export research memo</button>
         <button type="button" className={styles.iconBtn} onClick={onClear} aria-label="Clear answer" title="Clear">
           <Icon name="X" size={14} />
         </button>
