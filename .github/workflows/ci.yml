@@ -640,6 +640,8 @@ jobs:
       SQLITE_VECTOR_PATH: ${{ github.workspace }}/.journeys/data/vectors.sqlite3
       DATABASE_URL: sqlite+aiosqlite:///${{ github.workspace }}/.journeys/data/casecite.db
       CORS_ORIGINS: http://localhost:3000
+      COUNSEL_CASE_ARCHIVE_PATH: ${{ github.workspace }}/.journeys/data/synthetic-cases.sqlite
+      COUNSEL_CASE_ARCHIVE_CORPUS: cap-ri-reviewed-ci-synthetic-memo
       JOURNEYS: "1"
       JOURNEYS_BACKEND_URL: http://localhost:8000
 
@@ -672,6 +674,23 @@ jobs:
           cd backend && pip install -r requirements.lock && cd ..
           cd frontend && npm ci && npx playwright install --with-deps chromium && cd ..
           mkdir -p "$UPLOAD_DIR" "$(dirname "$SQLITE_VECTOR_PATH")"
+
+      - name: Provision isolated synthetic historical archive
+        run: |
+          cd backend
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          from app.services.legal_sources.case_archive import ingest, normalize_ri_opinions
+          fixture = {"id":123,"jurisdiction":{"slug":"ri"},"name_abbreviation":"Synthetic test only",
+              "court":{"name":"Synthetic test court"},"decision_date":"2000-01-01",
+              "citations":[{"cite":"SYNTHETIC FIXTURE"}],
+              "casebody":{"data":{"opinions":[{"type":"majority","text":"The synthetic orchid agreement requires thirty days notice."}]}}}
+          rows = normalize_ri_opinions(fixture)
+          for row in rows:
+              row["corpus"] = os.environ["COUNSEL_CASE_ARCHIVE_CORPUS"]
+          assert ingest(Path(os.environ["COUNSEL_CASE_ARCHIVE_PATH"]), rows)["inserted"] == 1
+          PY
 
       - name: Start the mock provider and the backend
         run: |
