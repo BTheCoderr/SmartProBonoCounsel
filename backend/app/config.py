@@ -114,6 +114,11 @@ class Settings(BaseSettings):
     hosted_account_daily_request_limit: int = Field(default=0, ge=0)
     hosted_global_daily_request_limit: int = Field(default=0, ge=0)
     hosted_daily_signup_limit: int = Field(default=0, ge=0)
+    hosted_daily_research_limit: int = Field(default=0, ge=0)
+    hosted_daily_upload_limit: int = Field(default=0, ge=0)
+    hosted_max_file_bytes: int = Field(default=0, ge=0)
+    hosted_account_storage_bytes: int = Field(default=0, ge=0)
+    hosted_account_active_jobs: int = Field(default=0, ge=0)
 
     # Distributed tracing (OpenTelemetry). Set the collector's OTLP/HTTP base
     # URL (e.g. http://otel-collector:4318) and every request, its database

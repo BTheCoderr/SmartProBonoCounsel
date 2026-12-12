@@ -220,13 +220,21 @@ Not required to boot, but the product does little without them:
 | `HOSTED_ACCOUNT_DAILY_REQUEST_LIMIT` | `0` | Per-account authenticated non-auth API admissions per UTC day (0 disables) |
 | `HOSTED_GLOBAL_DAILY_REQUEST_LIMIT` | `0` | Instance-wide authenticated non-auth API admissions per UTC day (0 disables) |
 | `HOSTED_DAILY_SIGNUP_LIMIT` | `0` | Instance-wide signup admissions per UTC day, excluding first admin bootstrap (0 disables) |
+| `HOSTED_DAILY_RESEARCH_LIMIT` | `0` | Per-account chat, deep research plan/run and strategy brief POST admissions per UTC day |
+| `HOSTED_DAILY_UPLOAD_LIMIT` | `0` | Per-account ingestion attempts per UTC day, including cloud imports |
+| `HOSTED_MAX_FILE_BYTES` | `0` | Maximum original file bytes across ingestion sources |
+| `HOSTED_ACCOUNT_STORAGE_BYTES` | `0` | Original document bytes per account at ingestion; replacements require headroom |
+| `HOSTED_ACCOUNT_ACTIVE_JOBS` | `0` | Queued plus running background jobs per account (not synchronous requests) |
 
 Hosted admission limits require Redis when enabled and reject requests if quota
 storage is unavailable. They are shared across workers and browsers, include
-BYOK traffic, and leave authentication/recovery routes available. These count
-request admissions, not provider calls, storage bytes or dollar spend. Configure
-provider-side budgets and do not share paid instance keys with public users
-until provider-call and storage budgets are independently verified.
+BYOK traffic, and leave authentication/recovery, deletes and job polling
+available. Admission counters are not provider calls or dollar spend.
+Original-document storage admission and active background job limits require
+one API process on a dedicated data directory; derived data, ownership
+transfers and synchronous AI calls are not covered by those limits.
+See [hosted beta policy](docs/hosted-beta-policy.md) for the proposed settings.
+Do not share paid instance keys until provider-side budgets are independently verified.
 | `SENDGRID_API_KEY` | — | Enables password-reset emails (change-password works without it) |
 
 `.env.example` documents every setting.

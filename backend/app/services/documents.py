@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, Optional
 import aiofiles
 
 from app.config import settings
-from app.exceptions import ServiceUnavailableError
+from app.exceptions import AppError, RateLimitedError, ServiceUnavailableError
 from app.models.schemas import (
     ConnectorType,
     Document,
@@ -121,6 +121,7 @@ class DocumentService:
         self._documents: dict[str, Document] = {}
         self._snapshot: dict[str, str] = {}
         self._seen_version = 0
+        self._hosted_upload_lock = asyncio.Lock()
         self._last_version_check = 0.0
         # Per-user list of explicit (possibly empty) knowledge-base folders.
         self.folders: dict[str, list[str]] = {}
@@ -555,6 +556,56 @@ class DocumentService:
         return (await self.extract(file_path, content_type)).text
 
     async def upload_and_index(
+        self,
+        file_content: bytes,
+        filename: str,
+        content_type: str,
+        user_id: str,
+        source: ConnectorType = ConnectorType.LOCAL,
+        source_id: str | None = None,
+        metadata: dict[str, Any] = None,
+        replace_existing: bool = True,
+        user_keys: Optional["UserAPIKeys"] = None,
+        matter_id: str | None = None,
+    ) -> Document:
+        """Apply hosted limits to every ingestion source before writing a file."""
+        kwargs = dict(
+            file_content=file_content,
+            filename=filename,
+            content_type=content_type,
+            user_id=user_id,
+            source=source,
+            source_id=source_id,
+            metadata=metadata,
+            replace_existing=replace_existing,
+            user_keys=user_keys,
+            matter_id=matter_id,
+        )
+        size_limit = settings.hosted_max_file_bytes
+        storage_limit = settings.hosted_account_storage_bytes
+        daily_limit = settings.hosted_daily_upload_limit
+        if size_limit and len(file_content) > size_limit:
+            raise AppError("File exceeds this instance's upload size limit.", status_code=413)
+        if not (storage_limit or daily_limit):
+            return await self._upload_and_index(**kwargs)
+
+        # The hosted storage policy is single-process only. Serialize admission
+        # and ingestion, including replacements, so parallel uploads cannot
+        # oversubscribe the allowance while a file is being written/indexed.
+        async with self._hosted_upload_lock:
+            if storage_limit:
+                used = sum(doc.size for doc in self._get_user_documents(user_id).values())
+                if used + len(file_content) > storage_limit:
+                    raise RateLimitedError(
+                        "Document storage allowance reached. Delete a document and try again."
+                    )
+            if daily_limit:
+                from app.services.hosted_quota import consume_daily_quota
+
+                await asyncio.to_thread(consume_daily_quota, "upload", user_id, daily_limit, 0)
+            return await self._upload_and_index(**kwargs)
+
+    async def _upload_and_index(
         self,
         file_content: bytes,
         filename: str,

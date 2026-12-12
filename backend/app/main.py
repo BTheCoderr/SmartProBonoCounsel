@@ -132,6 +132,8 @@ def multi_process_requirements() -> list[str]:
     from app.database import IS_POSTGRES
 
     missing: list[str] = []
+    if settings.hosted_account_storage_bytes or settings.hosted_account_active_jobs:
+        missing.append("hosted storage/job admission limits require a single process")
     if not IS_POSTGRES:
         missing.append("a PostgreSQL DATABASE_URL (SQLite is single-process)")
     if not settings.redis_url:

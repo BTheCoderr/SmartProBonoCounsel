@@ -28,9 +28,7 @@ return 0
 """
 
 
-def consume_daily_quota(
-    scope: str, subject: str, account_limit: int, global_limit: int
-) -> None:
+def consume_daily_quota(scope: str, subject: str, account_limit: int, global_limit: int) -> None:
     """Admit an attempt or raise 429/503. No process-local fallback."""
     if not account_limit and not global_limit:
         return
@@ -44,8 +42,13 @@ def consume_daily_quota(
         raise ServiceUnavailableError("Usage limits are temporarily unavailable. Try again later.")
     try:
         result = client.eval(
-            _ADMIT, 2, f"{prefix}:account:{account}", f"{prefix}:global",
-            account_limit, global_limit, retry_after + 60,
+            _ADMIT,
+            2,
+            f"{prefix}:account:{account}",
+            f"{prefix}:global",
+            account_limit,
+            global_limit,
+            retry_after + 60,
         )
     except (RedisError, ConnectionError, OSError) as exc:
         raise ServiceUnavailableError(
@@ -56,7 +59,7 @@ def consume_daily_quota(
         return
     if result in (1, 2):
         message = (
-            "Your daily workspace allowance has been reached."
+            f"Your daily {scope} allowance has been reached."
             if result == 1
             else "This instance has reached its daily allowance."
         )

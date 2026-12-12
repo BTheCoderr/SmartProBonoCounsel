@@ -54,3 +54,75 @@ def test_real_redis_atomic_account_and_global_quota():
         assert sum(pool.map(admit, ["same-account"] * 12)) == 4
         assert sum(pool.map(admit, [f"other-{i}" for i in range(12)])) == 3
     assert admit("another") is False
+
+@pytest.mark.asyncio
+async def test_pending_jobs_share_one_account_slot(monkeypatch):
+    import asyncio
+
+    from app.services import job_queue
+
+    monkeypatch.setattr(
+        job_queue, "settings", job_queue.settings.model_copy(update={"hosted_account_active_jobs": 1})
+    )
+    manager = job_queue.JobManager()
+    monkeypatch.setattr(manager, "_get_redis", lambda: None)
+    release = asyncio.Event()
+
+    async def work():
+        await release.wait()
+        return {"done": True}
+
+    first = await manager.submit(work, user_id="alice", endpoint="/chat")
+    with pytest.raises(RateLimitedError):
+        await manager.submit(work, user_id="alice", endpoint="/chat")
+    second = await manager.submit(work, user_id="bob", endpoint="/chat")
+    release.set()
+    await asyncio.gather(manager._tasks[first], manager._tasks[second])
+    await asyncio.sleep(0)
+    third = await manager.submit(work, user_id="alice", endpoint="/chat")
+    await manager._tasks[third]
+
+
+@pytest.mark.asyncio
+async def test_ingestion_limits_count_original_bytes_and_imports(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.exceptions import AppError
+    from app.models.schemas import ConnectorType
+    from app.services import documents
+
+    monkeypatch.setattr(
+        documents,
+        "settings",
+        documents.settings.model_copy(
+            update={
+                "hosted_max_file_bytes": 10,
+                "hosted_account_storage_bytes": 20,
+                "hosted_daily_upload_limit": 5,
+            }
+        ),
+    )
+    service = documents.DocumentService.__new__(documents.DocumentService)
+    import asyncio
+
+    service._hosted_upload_lock = asyncio.Lock()
+    monkeypatch.setattr(
+        service, "_get_user_documents", lambda _uid: {"a": SimpleNamespace(size=15)}
+    )
+    underlying = AsyncMock(return_value=object())
+    monkeypatch.setattr(service, "_upload_and_index", underlying)
+    quota = Mock()
+    monkeypatch.setattr(hosted_quota, "consume_daily_quota", quota)
+    with pytest.raises(AppError) as oversized:
+        await service.upload_and_index(b"x" * 11, "x.txt", "text/plain", "alice")
+    assert oversized.value.status_code == 413
+    with pytest.raises(RateLimitedError):
+        await service.upload_and_index(b"x" * 6, "x.txt", "text/plain", "alice")
+    underlying.assert_not_awaited()
+    quota.assert_not_called()
+    await service.upload_and_index(
+        b"x" * 5, "x.txt", "text/plain", "alice", source=ConnectorType.LOCAL
+    )
+    quota.assert_called_once_with("upload", "alice", 5, 0)
+    underlying.assert_awaited_once()
