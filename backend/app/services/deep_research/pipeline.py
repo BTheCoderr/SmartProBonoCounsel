@@ -356,6 +356,8 @@ class ResearchRunner:
             metadata = {k: hit[k] for k in ("corpus", "case_id", "opinion_id", "opinion_type",
                         "jurisdiction", "source_locator", "precedential_status", "retrieval_mode",
                         "retrieval_models", "retrieval_ranks")}
+            if hit.get("encoder_revision"):
+                metadata["encoder_revision"] = hit["encoder_revision"]
             passage = self.store.add(
                 f"archive:{hit['corpus']}:{hit['case_id']}:{hit['opinion_id']}:{hit['text_sha256']}",
                 step_id, source_type="archived_case", title=hit["title"],
