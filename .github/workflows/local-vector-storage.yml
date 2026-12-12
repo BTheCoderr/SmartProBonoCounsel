@@ -36,3 +36,44 @@ jobs:
           PYTHONPATH: backend
           DEBUG: "true"
         run: python backend/tests/test_sqlite_vector_adapter.py -v
+  dependency-candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.11"
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e
+        with:
+          version: "0.13.6"
+      - name: Resolve isolated Chroma-free candidate using existing lock preferences
+        run: |
+          mkdir -p /tmp/vector-candidate
+          sed '/^chromadb==/d' backend/requirements.txt > /tmp/vector-candidate/requirements.txt
+          cp backend/requirements.lock /tmp/vector-candidate/requirements.lock
+          cd /tmp/vector-candidate
+          uv pip compile requirements.txt --universal --generate-hashes --python-version 3.11 -o requirements.lock
+          if grep -Ei '^(chromadb|orjson)==' requirements.lock; then
+            echo "Vulnerable dependency remains; refusing candidate"
+            exit 1
+          fi
+      - name: Audit candidate with no advisory exclusions
+        run: |
+          pip install $(grep -E '^pip-audit==' backend/requirements-dev.txt)
+          pip-audit -r /tmp/vector-candidate/requirements.lock --require-hashes --disable-pip
+      - name: Install candidate and run adapter without Chroma
+        env:
+          PYTHONPATH: backend
+          DEBUG: "true"
+          VECTOR_DB: sqlite
+        run: |
+          python -m venv /tmp/vector-candidate/venv
+          /tmp/vector-candidate/venv/bin/pip install --require-hashes -r /tmp/vector-candidate/requirements.lock
+          /tmp/vector-candidate/venv/bin/python -c 'import importlib.util; assert importlib.util.find_spec("orjson") is None; assert importlib.util.find_spec("chromadb") is None'
+          /tmp/vector-candidate/venv/bin/python backend/tests/test_sqlite_vector_adapter.py -v
+      - name: Upload resolved candidate for review
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: chroma-free-candidate-lock
+          path: /tmp/vector-candidate/requirements.lock
