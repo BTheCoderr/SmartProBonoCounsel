@@ -219,7 +219,12 @@ def audit_service_isolated(tmp_path):
 
 @pytest.fixture
 def chroma_db(tmp_path):
-    """Create an isolated ChromaDB instance with a temp directory."""
+    """Exercise the configured real local backend in an isolated directory."""
+    if os.environ.get("VECTOR_DB", "sqlite") == "sqlite":
+        from app.services.vectordb import SQLiteDB
+
+        yield SQLiteDB(str(tmp_path / "vectors.sqlite3"))
+        return
     import chromadb
     from chromadb.config import Settings as ChromaSettings
 

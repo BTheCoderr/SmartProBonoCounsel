@@ -1,0 +1,130 @@
+name: Local vector storage verification
+on:
+  push:
+    branches: [fix/local-vector-storage]
+  pull_request:
+    branches: [integration/groq-courtlistener]
+permissions:
+  contents: read
+jobs:
+  sqlite-storage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.11"
+      - name: Verify no external packages are required
+        env:
+          PYTHONPATH: backend
+        run: |
+          python -c 'import importlib.util; assert importlib.util.find_spec("orjson") is None; assert importlib.util.find_spec("chromadb") is None'
+          python backend/tests/test_sqlite_vector_index.py -v
+  adapter:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.11"
+      - name: Install existing application dependencies for isolated compatibility test
+        run: |
+          git fetch --no-tags origin c0e292093492e9703dd12731452ebf39a9650851
+          git show c0e292093492e9703dd12731452ebf39a9650851:backend/requirements.lock > /tmp/legacy.lock
+          pip install -r /tmp/legacy.lock
+      - name: Verify actual vector service interface
+        env:
+          PYTHONPATH: backend
+          DEBUG: "true"
+        run: |
+          python backend/tests/test_sqlite_vector_adapter.py -v
+          python backend/tests/test_chroma_sqlite_migration.py -v
+          pip install -r backend/requirements-dev.txt
+          VECTOR_DB=chroma python -m pytest backend/tests/test_vectordb.py -k TestChromaInitFailure -v
+  dependency-candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.11"
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e
+        with:
+          version: "0.13.6"
+      - name: Resolve isolated Chroma-free candidate using existing lock preferences
+        run: |
+          mkdir -p /tmp/vector-candidate
+          sed '/^chromadb==/d' backend/requirements.txt > /tmp/vector-candidate/requirements.txt
+          cp backend/requirements.lock /tmp/vector-candidate/requirements.lock
+          cd /tmp/vector-candidate
+          uv pip compile requirements.txt --universal --generate-hashes --python-version 3.11 -o requirements.lock
+          if grep -Ei '^(chromadb|orjson)==' requirements.lock; then
+            echo "Vulnerable dependency remains; refusing candidate"
+            exit 1
+          fi
+      - name: Record exact resolved package pins
+        run: |
+          grep -E '^[A-Za-z0-9][A-Za-z0-9._-]*==' /tmp/vector-candidate/requirements.lock | sed -E 's/[ ;\\].*$//' | sed 's/^/CANDIDATE_PIN /'
+      - name: Audit candidate with no advisory exclusions
+        run: |
+          pip install $(grep -E '^pip-audit==' backend/requirements-dev.txt)
+          pip-audit -r /tmp/vector-candidate/requirements.lock --require-hashes --disable-pip
+      - name: Install candidate and run adapter without Chroma
+        env:
+          PYTHONPATH: backend
+          DEBUG: "true"
+          VECTOR_DB: sqlite
+        run: |
+          python -m venv /tmp/vector-candidate/venv
+          /tmp/vector-candidate/venv/bin/pip install --require-hashes -r /tmp/vector-candidate/requirements.lock
+          /tmp/vector-candidate/venv/bin/python -c 'import importlib.util; assert importlib.util.find_spec("orjson") is None; assert importlib.util.find_spec("chromadb") is None'
+          /tmp/vector-candidate/venv/bin/python backend/tests/test_sqlite_vector_adapter.py -v
+      - name: Upload resolved candidate for review
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: chroma-free-candidate-lock
+          path: /tmp/vector-candidate/requirements.lock
+  candidate-regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    needs: [dependency-candidate]
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: chroma-free-candidate-lock
+          path: /tmp/vector-regression
+      - name: Install audited candidate and existing test tools
+        run: |
+          pip install --require-hashes -r /tmp/vector-regression/requirements.lock
+          pip install -r backend/requirements-dev.txt
+          python -c 'import importlib.util; assert importlib.util.find_spec("orjson") is None; assert importlib.util.find_spec("chromadb") is None'
+          python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"
+      - name: Run full backend regression against candidate
+        working-directory: backend
+        env:
+          DEBUG: "true"
+          VECTOR_DB: sqlite
+          REDIS_URL: redis://localhost:6379/0
+          SECRET_KEY: test-secret-key-for-ci-only-not-production
+          ENCRYPTION_SALT: test-salt-for-ci-only
+          OPENAI_API_KEY: sk-test-ci-dummy-key-not-real
+        run: |
+          export SQLITE_VECTOR_PATH="$RUNNER_TEMP/candidate-vectors.sqlite3"
+          python -m pytest tests/ -v --cov=app --cov-branch --cov-report=term-missing --cov-fail-under=50

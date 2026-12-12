@@ -325,7 +325,7 @@ class TestGetStats:
 
         stats = await chroma_db.get_stats()
         assert stats["total_chunks"] == 3
-        assert stats.get("total_documents", 0) >= 2 or stats["total_chunks"] == 3
+        assert stats["total_documents"] == 2
 
 
 class TestDocumentChunks:
@@ -377,6 +377,7 @@ class TestDocumentChunks:
             await db.get_document_chunks("doc-a", {})
 
 
+@pytest.mark.skipif(__import__("importlib.util", fromlist=["find_spec"]).find_spec("chromadb") is None, reason="Legacy Chroma recovery tests run in the separate migration job")
 class TestChromaInitFailure:
     """An unopenable store is never wiped without a verified backup."""
 
