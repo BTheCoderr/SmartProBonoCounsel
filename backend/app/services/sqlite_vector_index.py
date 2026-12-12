@@ -4,6 +4,7 @@ Experimental storage engine; it never opens or alters Chroma's files.
 All connections are short-lived, writes transactional, and queries scoped
 before ranking. The caller must supply server-authorized tenant identities.
 """
+
 from __future__ import annotations
 
 import heapq
@@ -80,7 +81,6 @@ def _tenant_scope(condition: dict | None) -> bool:
         return True
     terms = condition.get("$or")
     return isinstance(terms, list) and bool(terms) and all(_tenant_scope(term) for term in terms)
-
 
 
 def _scope_predicate(scope: dict):
