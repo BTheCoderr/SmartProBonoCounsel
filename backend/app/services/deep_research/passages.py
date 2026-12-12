@@ -18,7 +18,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.services.case_law_research import verify_quote
+from app.services.quote_verify import find_quote_offset
 
 REF_RE = re.compile(r"^P\d+$")
 _BRACKET_RE = re.compile(r"\[([^\[\]]{1,120})\]")
@@ -174,6 +174,6 @@ def verify_claim_quote(store: PassageStore, refs: list[str], quote: str) -> dict
         return {"verified": False, "ref": None, "empty": True}
     for ref in refs:
         passage = store.get(ref)
-        if passage is not None and verify_quote(passage.text, quote) is not None:
+        if passage is not None and find_quote_offset(passage.text, quote) is not None:
             return {"verified": True, "ref": ref, "empty": False}
     return {"verified": False, "ref": None, "empty": False}
