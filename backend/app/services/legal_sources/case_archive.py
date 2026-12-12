@@ -97,14 +97,14 @@ def ingest(path: Path, records: Iterable[dict]) -> dict:
                 raise ValueError("Missing provenance")
             key = values[:3]
             previous = db.execute(
-                f"SELECT {','.join(FIELDS)} FROM opinions WHERE corpus=? AND case_id=? AND opinion_id=?", key
+                "SELECT corpus,case_id,opinion_id,opinion_type,jurisdiction,court,title,decision_date,citations_json,source_locator,text_sha256,text FROM opinions WHERE corpus=? AND case_id=? AND opinion_id=?", key
             ).fetchone()
             if previous is not None:
                 if previous != values:
                     raise ValueError("Conflicting case record; use a separately reviewed corpus version")
                 unchanged += 1
             else:
-                db.execute(f"INSERT INTO opinions ({','.join(FIELDS)}) VALUES ({','.join('?' for _ in FIELDS)})", values)
+                db.execute("INSERT INTO opinions (corpus,case_id,opinion_id,opinion_type,jurisdiction,court,title,decision_date,citations_json,source_locator,text_sha256,text) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", values)
                 inserted += 1
     return {"inserted": inserted, "unchanged": unchanged}
 
