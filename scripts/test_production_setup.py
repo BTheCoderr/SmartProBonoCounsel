@@ -1,7 +1,9 @@
 import tempfile
 import unittest
 from pathlib import Path
-from setup_production import create_env_template, _parse_env, validate_env_file
+
+from setup_production import _parse_env, create_env_template, validate_env_file
+
 
 class ProductionSetupTests(unittest.TestCase):
     def test_credentials(self):
