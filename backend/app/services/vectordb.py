@@ -1020,6 +1020,12 @@ def get_vector_db() -> VectorDBBase | None:
             if settings.vector_db == "pinecone":
                 _db_instance = PineconeDB()
             elif settings.vector_db == "sqlite":
+                legacy_file = os.path.join(settings.chroma_persist_dir, "chroma.sqlite3")
+                if os.path.exists(legacy_file) and not os.path.exists(settings.sqlite_vector_path):
+                    raise VectorStoreCorruptError(
+                        "Existing Chroma data requires offline migration before SQLite startup. "
+                        "See docs/vector-storage-migration.md."
+                    )
                 _db_instance = SQLiteDB()
             elif settings.vector_db == "chroma":
                 _db_instance = ChromaDB()
