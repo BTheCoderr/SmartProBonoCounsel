@@ -1,0 +1,36 @@
+name: Finalize audited vector lock
+on:
+  push:
+    branches: [fix/local-vector-storage]
+    paths: [.github/workflows/finalize-vector-lock.yml]
+permissions:
+  contents: write
+jobs:
+  finalize:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.11"
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e
+        with:
+          version: "0.13.6"
+      - name: Regenerate and audit release lock
+        run: |
+          cd backend
+          uv pip compile requirements.txt --universal --generate-hashes --python-version 3.11 -o requirements.lock
+          if grep -Ei '^(chromadb|orjson)==' requirements.lock; then exit 1; fi
+          pip install $(grep -E '^pip-audit==' requirements-dev.txt)
+          pip-audit -r requirements.lock --require-hashes --disable-pip
+          cd ..
+          python scripts/generate_notice.py
+          python scripts/generate_notice.py --check
+      - name: Commit only generated release files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add backend/requirements.lock NOTICE.md
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "release: regenerate audited dependency lock and notices"
+          git push origin HEAD:refs/heads/fix/local-vector-storage
