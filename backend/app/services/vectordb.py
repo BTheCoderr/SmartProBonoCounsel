@@ -269,7 +269,9 @@ class ChromaDB(VectorDBBase):
         The keyword index opens at ``lexical_path`` (default: beside the store).
         """
         if chromadb is None:
-            raise RuntimeError("ChromaDB is not installed; use the SQLite backend or migrate offline")
+            raise RuntimeError(
+                "ChromaDB is not installed; use the SQLite backend or migrate offline"
+            )
         chroma_path = path or settings.chroma_persist_dir
         store_was_reset = False
         # Ensure the directory exists and is writable
