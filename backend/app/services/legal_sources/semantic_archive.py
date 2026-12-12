@@ -25,6 +25,10 @@ def read_rows(path, corpus, jurisdiction):
     uri = Path(path).resolve().as_uri() + "?mode=ro"
     with closing(sqlite3.connect(uri, uri=True)) as db:
         db.row_factory = sqlite3.Row
+        db.execute("BEGIN")
+        count, size = db.execute("SELECT count(*), coalesce(sum(length(CAST(text AS BLOB))),0) FROM opinions WHERE corpus=? AND jurisdiction=?", (corpus, jurisdiction)).fetchone()
+        if not 1 <= count <= 1000 or size > 32 * 1024 * 1024:
+            raise ValueError("Scoped archive exceeds semantic index budget")
         rows = db.execute(
             "SELECT * FROM opinions WHERE corpus=? AND jurisdiction=? ORDER BY case_id, opinion_id LIMIT 1001",
             (corpus, jurisdiction),
