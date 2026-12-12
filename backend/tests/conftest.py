@@ -220,7 +220,7 @@ def audit_service_isolated(tmp_path):
 @pytest.fixture
 def chroma_db(tmp_path):
     """Exercise the configured real local backend in an isolated directory."""
-    if os.environ.get("VECTOR_DB") == "sqlite":
+    if os.environ.get("VECTOR_DB", "sqlite") == "sqlite":
         from app.services.vectordb import SQLiteDB
 
         yield SQLiteDB(str(tmp_path / "vectors.sqlite3"))
