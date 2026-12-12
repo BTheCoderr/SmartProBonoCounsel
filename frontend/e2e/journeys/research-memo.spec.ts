@@ -2,6 +2,10 @@ import { test, expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { freshUser, registerUser, signInThroughUi } from './helpers';
 
+// A retry would register another account against the same rate-limited backend.
+// Keep failures visible rather than masking them with a throttled retry.
+test.describe.configure({ retries: 0 });
+
 test('authenticated archive research produces an evidence-bearing memo', async ({ page, request }, testInfo) => {
   test.setTimeout(120_000);
   const user = freshUser('research-memo');
