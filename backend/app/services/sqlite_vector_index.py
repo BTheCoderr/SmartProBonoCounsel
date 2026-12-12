@@ -14,7 +14,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-from app.services.lexical_index import compile_filter
+from app.services.lexical_index import build_match_query, compile_filter
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS collections (
@@ -32,6 +32,20 @@ CREATE TABLE IF NOT EXISTS chunks (
     embedding TEXT NOT NULL,
     PRIMARY KEY (collection, chunk_id)
 );
+CREATE VIRTUAL TABLE IF NOT EXISTS vector_fts USING fts5(
+    text, heading, tokenize='porter unicode61 remove_diacritics 2'
+);
+CREATE TRIGGER IF NOT EXISTS vec_insert AFTER INSERT ON chunks BEGIN
+    INSERT INTO vector_fts(rowid,text,heading) VALUES (
+        new.rowid,new.text,
+        coalesce(json_extract(new.metadata,'$.filename'),'') || ' ' ||
+        coalesce(json_extract(new.metadata,'$.doc_context'),'') || ' ' ||
+        coalesce(json_extract(new.metadata,'$.section'),'')
+    );
+END;
+CREATE TRIGGER IF NOT EXISTS vec_delete AFTER DELETE ON chunks BEGIN
+    DELETE FROM vector_fts WHERE rowid=old.rowid;
+END;
 CREATE INDEX IF NOT EXISTS vec_user ON chunks(collection, user_id);
 CREATE INDEX IF NOT EXISTS vec_matter ON chunks(collection, matter_id);
 CREATE INDEX IF NOT EXISTS vec_document ON chunks(collection, document_id);
@@ -77,6 +91,16 @@ class SQLiteVectorIndex:
         with closing(self._connect()) as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(_SCHEMA)
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute(
+                    "INSERT INTO vector_fts(rowid,text,heading) "
+                    "SELECT c.rowid,c.text, "
+                    "coalesce(json_extract(c.metadata,'$.filename'),'') || ' ' || "
+                    "coalesce(json_extract(c.metadata,'$.doc_context'),'') || ' ' || "
+                    "coalesce(json_extract(c.metadata,'$.section'),'') FROM chunks c "
+                    "WHERE NOT EXISTS (SELECT 1 FROM vector_fts f WHERE f.rowid=c.rowid)"
+                )
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=10)
@@ -221,3 +245,86 @@ class SQLiteVectorIndex:
     def count(self, collection: str) -> int:
         with closing(self._connect()) as db:
             return int(db.execute("SELECT count(*) FROM chunks WHERE collection=?", (collection,)).fetchone()[0])
+
+    def keyword_search(
+        self, collection: str, query: str, scope: dict | None,
+        limit: int = 30, phrases: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        if not _tenant_scope(scope):
+            raise ValueError("user_id or matter_id scope required")
+        if not 1 <= limit <= 1000:
+            raise ValueError("Invalid limit")
+        match = build_match_query(query, phrases or ())
+        if not match:
+            return []
+        where, params = compile_filter(scope)
+        # Filter fragments are generated from a fixed allowlist, with bound values.
+        sql = (
+            "SELECT c.chunk_id,c.text,c.metadata,bm25(vector_fts,1.0,0.6) AS score "
+            "FROM vector_fts JOIN chunks c ON c.rowid=vector_fts.rowid "
+            f"WHERE vector_fts MATCH ? AND c.collection=? AND ({where}) "
+            "ORDER BY score,c.chunk_id LIMIT ?"
+        )
+        with closing(self._connect()) as db:
+            rows = db.execute(sql, [match, collection, *params, limit])
+            return [
+                {**self._chunk(row), "bm25": -float(row["score"]), "lexical_rank": i}
+                for i, row in enumerate(rows, 1)
+            ]
+
+    def has_document(self, collection: str, document_id: str) -> bool:
+        with closing(self._connect()) as db:
+            return db.execute(
+                "SELECT 1 FROM chunks WHERE collection=? AND document_id=? LIMIT 1",
+                (collection, document_id),
+            ).fetchone() is not None
+
+    def embeddings(self, collection: str, ids: list[str]) -> dict[str, list[float]]:
+        with closing(self._connect()) as db:
+            out = {}
+            for chunk_id in ids:
+                row = db.execute(
+                    "SELECT embedding FROM chunks WHERE collection=? AND chunk_id=?",
+                    (collection, chunk_id),
+                ).fetchone()
+                if row is not None:
+                    out[chunk_id] = _vector(json.loads(row["embedding"]))
+            return out
+
+    def delete_ids(self, collection: str, ids: list[str]) -> None:
+        with closing(self._connect()) as db, db:
+            db.executemany(
+                "DELETE FROM chunks WHERE collection=? AND chunk_id=?",
+                [(collection, chunk_id) for chunk_id in ids],
+            )
+
+    def delete_document_everywhere(self, document_id: str) -> None:
+        with closing(self._connect()) as db, db:
+            db.execute("DELETE FROM chunks WHERE document_id=?", (document_id,))
+
+    def retag_everywhere(
+        self, document_id: str, *, owner: str | None = None, matter: str | None = None,
+    ) -> None:
+        if owner is not None and (not isinstance(owner, str) or not owner):
+            raise ValueError("Invalid owner")
+        if matter is not None and not isinstance(matter, str):
+            raise ValueError("Invalid matter")
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if owner is not None:
+                db.execute(
+                    "UPDATE chunks SET user_id=?, metadata=json_set(metadata,'$.user_id',?) "
+                    "WHERE document_id=?", (owner, owner, document_id),
+                )
+            if matter is not None:
+                db.execute(
+                    "UPDATE chunks SET matter_id=?, metadata=json_set(metadata,'$.matter_id',?) "
+                    "WHERE document_id=?", (matter, matter, document_id),
+                )
+
+    def dimensions(self, collection: str) -> int | None:
+        with closing(self._connect()) as db:
+            row = db.execute(
+                "SELECT dimensions FROM collections WHERE name=?", (collection,)
+            ).fetchone()
+            return int(row[0]) if row is not None else None
