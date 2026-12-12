@@ -55,6 +55,10 @@ export function DeepResearchSources({ sources, styles }: DeepResearchSourcesProp
                   )}
                 </div>
                 <blockquote className={styles.sourceQuote}>{src.snippet}</blockquote>
+                {src.authority_metadata && <div className={styles.muted}>
+                  Court system: {src.authority_metadata.court_system} · level: {src.authority_metadata.court_level}
+                  <div>{src.authority_metadata.notice}</div>
+                </div>}
                 {src.archive_metadata && <div className={styles.muted}>
                   <span className={styles.badgeWarn}>Historical {src.archive_metadata.opinion_type} · current treatment unverified</span>
                   <div>{src.court} · {src.date_filed}</div>
