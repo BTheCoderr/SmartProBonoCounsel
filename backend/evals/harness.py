@@ -295,7 +295,7 @@ async def build_index(corpus: list[CorpusDocument], directory: str) -> EvalIndex
     from app.services.rag.service import RAGService
     from app.services.vectordb import ChromaDB, SQLiteDB
 
-    if os.environ.get("VECTOR_DB") == "sqlite":
+    if os.environ.get("VECTOR_DB", "sqlite") == "sqlite":
         vector_db = SQLiteDB(os.path.join(directory, "vectors.sqlite3"))
     else:
         kwargs: dict[str, Any] = {"path": os.path.join(directory, "chroma")}
