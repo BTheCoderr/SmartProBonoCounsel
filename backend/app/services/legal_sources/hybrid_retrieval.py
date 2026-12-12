@@ -54,11 +54,16 @@ def _load(name: str, path: str):
         from transformers import AutoModel, AutoTokenizer
 
         tokenizer = AutoTokenizer.from_pretrained(
-            path, local_files_only=True, trust_remote_code=False,
+            path,
+            local_files_only=True,
+            trust_remote_code=False,
             revision="e8caa122d3b333467f1ca8f88dccc1b16588dc08",
         )
         model = AutoModel.from_pretrained(
-            path, local_files_only=True, trust_remote_code=False, use_safetensors=True,
+            path,
+            local_files_only=True,
+            trust_remote_code=False,
+            use_safetensors=True,
             revision="e8caa122d3b333467f1ca8f88dccc1b16588dc08",
         )
         model.eval()
