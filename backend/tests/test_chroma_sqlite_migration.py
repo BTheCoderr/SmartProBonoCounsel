@@ -1,14 +1,12 @@
 """Real Chroma fixture migration tests; no production data."""
 import hashlib
+import importlib.util
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-
-import chromadb
-from chromadb.config import Settings
 
 from app.services.sqlite_vector_index import SQLiteVectorIndex
 
@@ -30,6 +28,7 @@ def run_migration(source, destination):
     )
 
 
+@unittest.skipUnless(importlib.util.find_spec('chromadb'), 'Legacy migration environment only')
 class MigrationTests(unittest.TestCase):
     def test_real_chroma_backup_roundtrip_and_no_overwrite(self):
         with tempfile.TemporaryDirectory() as tmp:
