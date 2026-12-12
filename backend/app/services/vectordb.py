@@ -721,7 +721,7 @@ class SQLiteDB(VectorDBBase):
         count = self.index.count(self.collection_name)
         return {
             "total_chunks": count,
-            "total_documents": count,
+            "total_documents": self.index.document_count(self.collection_name),
             "total_vectors": count,
             "stored_embedding_dimensions": self.index.dimensions(self.collection_name),
             "collection_name": self.collection_name,
