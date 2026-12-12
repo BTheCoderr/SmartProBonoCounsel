@@ -456,7 +456,8 @@ class Settings(BaseSettings):
     courtlistener_api_token: str | None = None  # Optional, but recommended for higher rate limits
 
     # Vector Database
-    vector_db: str = "chroma"  # "chroma" or "pinecone"
+    vector_db: str = "chroma"  # "chroma", "sqlite" (experimental), or "pinecone"
+    sqlite_vector_path: str = "./data/vectors.sqlite3"
     chroma_persist_dir: str = "./data/chroma"
     pinecone_api_key: str | None = None
     pinecone_environment: str = "us-east-1"
