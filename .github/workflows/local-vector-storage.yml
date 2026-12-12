@@ -35,7 +35,9 @@ jobs:
         env:
           PYTHONPATH: backend
           DEBUG: "true"
-        run: python backend/tests/test_sqlite_vector_adapter.py -v
+        run: |
+          python backend/tests/test_sqlite_vector_adapter.py -v
+          python backend/tests/test_chroma_sqlite_migration.py -v
   dependency-candidate:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -58,6 +60,9 @@ jobs:
             echo "Vulnerable dependency remains; refusing candidate"
             exit 1
           fi
+      - name: Record exact resolved package pins
+        run: |
+          grep -E '^[A-Za-z0-9][A-Za-z0-9._-]*==' /tmp/vector-candidate/requirements.lock | sed -E 's/[ ;\\].*$//' | sed 's/^/CANDIDATE_PIN /'
       - name: Audit candidate with no advisory exclusions
         run: |
           pip install $(grep -E '^pip-audit==' backend/requirements-dev.txt)
