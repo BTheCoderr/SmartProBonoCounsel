@@ -52,6 +52,23 @@ class SQLiteVectorIndexTests(unittest.TestCase):
             self.store.search("model-a", [1, 0], {"user_id": "alice", "unknown": "x"})
         self.assertEqual(self.store.search("model-a", [1, 0], {"user_id": "' OR 1=1 --"}), [])
 
+    def test_all_read_paths_reject_malicious_filters(self):
+        readers = [
+            lambda scope: self.store.search("model-a", [1, 0], scope),
+            lambda scope: self.store.document_chunks("model-a", "doc-b", scope),
+            lambda scope: self.store.keyword_search("model-a", "legal", scope),
+        ]
+        for read in readers:
+            for scope in [
+                {"user_id": "alice", "user_id) OR 1=1 --": "bob"},
+                {"user_id": "alice", "document_id": {"$ne": "doc-a"}},
+                {"$or": [{"user_id": "alice"}, {"document_id": "doc-b"}]},
+            ]:
+                with self.assertRaises(ValueError):
+                    read(scope)
+            self.assertEqual(read({"user_id": "' OR 1=1 --"}), [])
+            self.assertEqual(read({"user_id": "alice", "document_id": "doc-b"}), [])
+
     def test_document_fetch_requires_scope(self):
         self.assertEqual(self.store.document_chunks("model-a", "doc-b", {"user_id": "alice"}), [])
         with self.assertRaises(ValueError):
