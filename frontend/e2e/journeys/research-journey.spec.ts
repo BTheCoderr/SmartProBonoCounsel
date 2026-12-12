@@ -36,11 +36,19 @@ test.describe('Research journey (live backend)', () => {
     // ── Upload a real PDF and watch it become searchable ─────────────────
     await page.goto('/documents');
     await expect(page.getByRole('heading', { name: 'Knowledge Base' })).toBeVisible();
-    await page.getByLabel('Upload documents').setInputFiles({
-      name: FILE_NAME,
-      mimeType: 'application/pdf',
-      buffer: PDF,
-    });
+    const [upload] = await Promise.all([
+      page.waitForResponse(response =>
+        response.request().method() === 'POST' &&
+        /\/documents\/?$/.test(new URL(response.url()).pathname),
+        { timeout: 60_000 },
+      ),
+      page.getByLabel('Upload documents').setInputFiles({
+        name: FILE_NAME,
+        mimeType: 'application/pdf',
+        buffer: PDF,
+      }),
+    ]);
+    expect(upload.ok(), `Document upload returned HTTP ${upload.status()}`).toBeTruthy();
     const card = page.locator('[class*="docCard"]', { hasText: FILE_NAME });
     await expect(card).toBeVisible({ timeout: 60_000 });
     await expect(card).toContainText(/\d+ chunks/, { timeout: 60_000 });
