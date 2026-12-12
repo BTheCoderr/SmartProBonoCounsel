@@ -14,6 +14,9 @@ updates:
     directory: "/backend"
     schedule:
       interval: "weekly"
+    # Allow newly published versions to mature; security updates are exempt.
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
 
   # Frontend (npm) dependencies
@@ -21,6 +24,9 @@ updates:
     directory: "/frontend"
     schedule:
       interval: "weekly"
+    # Allow newly published versions to mature; security updates are exempt.
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
 
   # GitHub Actions (workflows pin actions by commit SHA; this bumps the pins)
@@ -28,6 +34,9 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # Allow newly published versions to mature; security updates are exempt.
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
 
   # Base images in the Dockerfile
@@ -35,6 +44,9 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # Allow newly published versions to mature; security updates are exempt.
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 3
     # The Docker image is built only on pushes to main, so a base-image PR is
     # never built before merge. Runtime moves are made by hand instead:
