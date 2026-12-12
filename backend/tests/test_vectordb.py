@@ -325,7 +325,7 @@ class TestGetStats:
 
         stats = await chroma_db.get_stats()
         assert stats["total_chunks"] == 3
-        assert stats.get("total_documents", 0) >= 2 or stats["total_chunks"] == 3
+        assert stats["total_documents"] == 2
 
 
 class TestDocumentChunks:
