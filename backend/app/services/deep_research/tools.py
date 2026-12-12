@@ -263,7 +263,19 @@ async def search_archived_cases(query: str):
     if configured is None:
         raise ValueError("Reviewed historical RI archive is not configured")
     path, corpus = configured
-    hits = await asyncio.to_thread(search, path, query, corpus=corpus, jurisdiction="US-RI", limit=12)
+    import os
+    from pathlib import Path
+    snapshot = os.environ.get("COUNSEL_SEMANTIC_SNAPSHOT", "").strip()
+    if snapshot:
+        from app.services.legal_sources.semantic_archive import retrieve
+        model = os.environ.get("COUNSEL_GRANITE_DIR", "").strip()
+        revision = os.environ.get("COUNSEL_GRANITE_REVISION", "").strip()
+        if not Path(snapshot).is_absolute() or not Path(model).is_absolute():
+            raise ValueError("Absolute semantic snapshot and model paths required")
+        hits = await asyncio.to_thread(retrieve, path, Path(snapshot), query, corpus=corpus,
+                                       jurisdiction="US-RI", model_dir=Path(model), revision=revision)
+    else:
+        hits = await asyncio.to_thread(search, path, query, corpus=corpus, jurisdiction="US-RI", limit=12)
     out = []
     for hit in hits:
         # Flattened and unattributed records are for retrieval evaluation only.
@@ -279,6 +291,8 @@ async def search_archived_cases(query: str):
         out.append(hit)
     from app.services.legal_sources.hybrid_retrieval import rank_candidates
 
+    if snapshot:
+        return out[:3]
     return await asyncio.to_thread(lambda: rank_candidates(query, out)[:3])
 
 
