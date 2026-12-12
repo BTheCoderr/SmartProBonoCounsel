@@ -12,7 +12,7 @@ SmartProBono Counsel is an **open-source, self-hosted** legal research platform.
 
 ## What it does
 
-The inherited platform provides the tools below. Counsel adds Patent Studio, a manual prior-art and Office Action workbench, and stored MPEP search with server-verified excerpts. The patent features have been tested with fictional data; the hosted beta, live AI and Word-host verification are not yet complete.
+The inherited platform provides the tools below. Counsel adds Patent Studio, a manual prior-art and Office Action workbench, and stored MPEP search with server-verified excerpts. Patent features have been tested with fictional data. Selected public-source research paths have also passed live provider tests; hosted beta and Word-host verification remain incomplete. See [Community Edition release evidence](docs/community-release-evidence.md).
 
 | | |
 |---|---|
