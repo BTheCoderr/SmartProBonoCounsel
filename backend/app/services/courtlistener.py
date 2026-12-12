@@ -402,9 +402,9 @@ class CourtListenerService(CourtListenerClientBase):
                 if listing.status_code == 200:
                     results = listing.json().get("results", [])
                 else:
-                    logger.warning(f"citing search for {cluster_id} got HTTP {listing.status_code}")
+                    raise CitingLookupError(f"citing search returned HTTP {listing.status_code}")
             except (httpx.HTTPError, ValueError, KeyError) as e:
-                logger.error(f"Error fetching citing opinions: {e}")
+                raise CitingLookupError("citing opinion search failed") from e
 
             # Passage around the citation, keyed by citing cluster id.
             context: dict[int, str] = {}
@@ -791,7 +791,7 @@ class CourtListenerService(CourtListenerClientBase):
             wanted = _normalize_citation(query)
             for cite in result.get("citation") or []:
                 have = _normalize_citation(str(cite))
-                if have and (have in wanted or wanted in have):
+                if have and have == wanted:
                     return True
             return False
         wanted_tokens = _name_tokens(query)
