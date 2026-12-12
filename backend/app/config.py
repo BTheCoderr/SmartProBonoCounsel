@@ -456,7 +456,7 @@ class Settings(BaseSettings):
     courtlistener_api_token: str | None = None  # Optional, but recommended for higher rate limits
 
     # Vector Database
-    vector_db: str = "chroma"  # "chroma", "sqlite" (experimental), or "pinecone"
+    vector_db: str = "sqlite"  # local SQLite; Pinecone optional; Chroma legacy only
     sqlite_vector_path: str = "./data/vectors.sqlite3"
     chroma_persist_dir: str = "./data/chroma"
     pinecone_api_key: str | None = None
@@ -721,5 +721,6 @@ class Settings(BaseSettings):
 settings = Settings()
 
 # Ensure directories exist
-os.makedirs(settings.chroma_persist_dir, exist_ok=True)
+if settings.vector_db == "chroma":
+    os.makedirs(settings.chroma_persist_dir, exist_ok=True)
 os.makedirs(settings.upload_dir, exist_ok=True)
