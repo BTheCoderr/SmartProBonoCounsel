@@ -117,8 +117,8 @@ openssl rand -hex 16   # -> ENCRYPTION_SALT
 #    chat history, analyses) is stored in cleartext in the app, Postgres and
 #    Redis volumes — full-disk encryption of the host is YOUR responsibility.
 
-# 4. Start the full stack (bundled Postgres + Redis + Caddy):
-docker compose -f docker-compose.prod.yml up -d
+# 4. Build Counsel from this checkout and start the full stack:
+docker compose -f docker-compose.prod.yml up -d --build
 ```
 
 `python3 scripts/setup_production.py --create-env --domain <host>` does steps
