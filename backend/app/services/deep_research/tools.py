@@ -169,6 +169,7 @@ async def search_case_law(query: str, *, limit: int = CASE_LAW_CANDIDATES) -> li
                 else None,
                 "url": getattr(opinion, "absolute_url", None),
                 "court": getattr(opinion, "court", None) or None,
+                "court_id": getattr(opinion, "court_id", None) or None,
                 "date_filed": str(date_filed) if date_filed else None,
                 "text": text,
                 "excerpt_source": excerpt_source,
@@ -305,8 +306,11 @@ async def check_citation(citation: str) -> dict[str, Any]:
     except Exception as e:  # network, rate limit, upstream error
         logger.warning("Deep research: citation check for %r failed: %s", citation, e)
         return {"citation": citation, "status": "error", "detail": type(e).__name__}
+    from app.services.legal_sources.authority import citation_relationships
+    flagged = [c.model_dump(mode="json") for c in (result.negative_citations + result.caution_citations)[:10] if c.context_found]
     return {
         "citation": citation,
+        "citation_relationships": citation_relationships(result.case_id, flagged),
         "status": "checked" if result.analysis_basis == "language_near_citation" else "undetermined",
         "case_name": result.case_name,
         "method": result.method,
@@ -314,7 +318,7 @@ async def check_citation(citation: str) -> dict[str, Any]:
         "total_citing_cases": result.total_citing_cases,
         "citing_cases_analyzed": result.citing_cases_analyzed,
         "notes": result.notes,
-        "flagged_passages": [c.model_dump(mode="json") for c in (result.negative_citations + result.caution_citations)[:10] if c.context_found],
+        "flagged_passages": flagged,
         "warning_level": result.warning_level,
         "is_good_law": None,
         "no_negative_language_found": result.is_good_law is True,
