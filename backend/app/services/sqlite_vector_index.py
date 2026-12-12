@@ -165,10 +165,18 @@ class SQLiteVectorIndex:
             if not chunk_id:
                 raise ValueError("Chunk id required")
             ids.append(chunk_id)
-            rows.append((
-                collection, chunk_id, document, owner, matter, chunk["text"],
-                json.dumps(metadata, allow_nan=False), json.dumps(vector, allow_nan=False),
-            ))
+            rows.append(
+                (
+                    collection,
+                    chunk_id,
+                    document,
+                    owner,
+                    matter,
+                    chunk["text"],
+                    json.dumps(metadata, allow_nan=False),
+                    json.dumps(vector, allow_nan=False),
+                )
+            )
         if not rows:
             return []
         with closing(self._connect()) as db, db:
@@ -229,13 +237,21 @@ class SQLiteVectorIndex:
                     if len(stored) != len(unit):
                         raise ValueError("Corrupt stored embedding dimensions")
                     size = math.hypot(*stored)
-                    similarity = math.fsum(a * (b / size) for a, b in zip(unit, stored, strict=True)) if size else 0.0
+                    similarity = (
+                        math.fsum(a * (b / size) for a, b in zip(unit, stored, strict=True))
+                        if size
+                        else 0.0
+                    )
                     yield {**self._chunk(row), "similarity": max(-1.0, min(1.0, similarity))}
 
-            hits = heapq.nsmallest(top_k, scored(), key=lambda item: (-item["similarity"], item["id"]))
+            hits = heapq.nsmallest(
+                top_k, scored(), key=lambda item: (-item["similarity"], item["id"])
+            )
         return [{**hit, "rank": index} for index, hit in enumerate(hits, 1)]
 
-    def document_chunks(self, collection: str, document_id: str, scope: dict, limit: int = 20) -> list[dict[str, Any]]:
+    def document_chunks(
+        self, collection: str, document_id: str, scope: dict, limit: int = 20
+    ) -> list[dict[str, Any]]:
         if not _tenant_scope(scope):
             raise ValueError("user_id or matter_id scope required")
         if not 1 <= limit <= 10000:
@@ -255,9 +271,19 @@ class SQLiteVectorIndex:
     def delete_document(self, collection: str, document_id: str) -> None:
         """Internal mutation; caller must authorize the document first."""
         with closing(self._connect()) as db, db:
-            db.execute("DELETE FROM chunks WHERE collection = ? AND document_id = ?", (collection, document_id))
+            db.execute(
+                "DELETE FROM chunks WHERE collection = ? AND document_id = ?",
+                (collection, document_id),
+            )
 
-    def retag(self, collection: str, document_id: str, *, owner: str | None = None, matter: str | None = None) -> None:
+    def retag(
+        self,
+        collection: str,
+        document_id: str,
+        *,
+        owner: str | None = None,
+        matter: str | None = None,
+    ) -> None:
         """Internal mutation; empty matter clears sharing, None leaves unchanged."""
         if owner is not None and (not isinstance(owner, str) or not owner):
             raise ValueError("Invalid owner")
@@ -268,21 +294,31 @@ class SQLiteVectorIndex:
             if owner is not None:
                 db.execute(
                     "UPDATE chunks SET user_id=?, metadata=json_set(metadata,'$.user_id',?) "
-                    "WHERE collection=? AND document_id=?", (owner, owner, collection, document_id)
+                    "WHERE collection=? AND document_id=?",
+                    (owner, owner, collection, document_id),
                 )
             if matter is not None:
                 db.execute(
                     "UPDATE chunks SET matter_id=?, metadata=json_set(metadata,'$.matter_id',?) "
-                    "WHERE collection=? AND document_id=?", (matter, matter, collection, document_id)
+                    "WHERE collection=? AND document_id=?",
+                    (matter, matter, collection, document_id),
                 )
 
     def count(self, collection: str) -> int:
         with closing(self._connect()) as db:
-            return int(db.execute("SELECT count(*) FROM chunks WHERE collection=?", (collection,)).fetchone()[0])
+            return int(
+                db.execute(
+                    "SELECT count(*) FROM chunks WHERE collection=?", (collection,)
+                ).fetchone()[0]
+            )
 
     def keyword_search(
-        self, collection: str, query: str, scope: dict | None,
-        limit: int = 30, phrases: list[str] | None = None,
+        self,
+        collection: str,
+        query: str,
+        scope: dict | None,
+        limit: int = 30,
+        phrases: list[str] | None = None,
     ) -> list[dict[str, Any]]:
         if not _tenant_scope(scope):
             raise ValueError("user_id or matter_id scope required")
@@ -296,7 +332,7 @@ class SQLiteVectorIndex:
         sql = (
             "SELECT c.chunk_id,c.text,c.metadata,bm25(vector_fts,1.0,0.6) AS score "
             "FROM vector_fts JOIN chunks c ON c.rowid=vector_fts.rowid "
-             "WHERE vector_fts MATCH ? AND c.collection=? "
+            "WHERE vector_fts MATCH ? AND c.collection=? "
             "AND scope_allowed(c.user_id,c.matter_id,c.document_id,c.metadata) "
             "ORDER BY score,c.chunk_id LIMIT ?"
         )
@@ -310,10 +346,13 @@ class SQLiteVectorIndex:
 
     def has_document(self, collection: str, document_id: str) -> bool:
         with closing(self._connect()) as db:
-            return db.execute(
-                "SELECT 1 FROM chunks WHERE collection=? AND document_id=? LIMIT 1",
-                (collection, document_id),
-            ).fetchone() is not None
+            return (
+                db.execute(
+                    "SELECT 1 FROM chunks WHERE collection=? AND document_id=? LIMIT 1",
+                    (collection, document_id),
+                ).fetchone()
+                is not None
+            )
 
     def embeddings(self, collection: str, ids: list[str]) -> dict[str, list[float]]:
         with closing(self._connect()) as db:
@@ -339,7 +378,11 @@ class SQLiteVectorIndex:
             db.execute("DELETE FROM chunks WHERE document_id=?", (document_id,))
 
     def retag_everywhere(
-        self, document_id: str, *, owner: str | None = None, matter: str | None = None,
+        self,
+        document_id: str,
+        *,
+        owner: str | None = None,
+        matter: str | None = None,
     ) -> None:
         if owner is not None and (not isinstance(owner, str) or not owner):
             raise ValueError("Invalid owner")
@@ -350,12 +393,14 @@ class SQLiteVectorIndex:
             if owner is not None:
                 db.execute(
                     "UPDATE chunks SET user_id=?, metadata=json_set(metadata,'$.user_id',?) "
-                    "WHERE document_id=?", (owner, owner, document_id),
+                    "WHERE document_id=?",
+                    (owner, owner, document_id),
                 )
             if matter is not None:
                 db.execute(
                     "UPDATE chunks SET matter_id=?, metadata=json_set(metadata,'$.matter_id',?) "
-                    "WHERE document_id=?", (matter, matter, document_id),
+                    "WHERE document_id=?",
+                    (matter, matter, document_id),
                 )
 
     def dimensions(self, collection: str) -> int | None:
@@ -367,7 +412,9 @@ class SQLiteVectorIndex:
 
     def document_count(self, collection: str) -> int:
         with closing(self._connect()) as db:
-            return int(db.execute(
-                "SELECT count(DISTINCT document_id) FROM chunks WHERE collection=?",
-                (collection,),
-            ).fetchone()[0])
+            return int(
+                db.execute(
+                    "SELECT count(DISTINCT document_id) FROM chunks WHERE collection=?",
+                    (collection,),
+                ).fetchone()[0]
+            )
