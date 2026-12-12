@@ -5,6 +5,7 @@ corpus-wide semantic recall; no claim that it beats BM25. Local model folders
 are configured by the operator, never downloaded during a request. No client
 documents enter this index. Query encoding occurs locally on CPU.
 """
+
 from __future__ import annotations
 
 import math
@@ -37,17 +38,29 @@ def configured_encoders() -> list[tuple[str, Path]]:
 
 @lru_cache(maxsize=2)
 def _load(name: str, path: str):
+    if not Path(path).is_absolute() or not Path(path).is_dir():
+        raise ValueError("A local model directory is required")
     if name == "granite":
         from sentence_transformers import SentenceTransformer
 
-        return SentenceTransformer(path, device="cpu", local_files_only=True,
-                                   trust_remote_code=False, model_kwargs={"use_safetensors": True})
+        return SentenceTransformer(
+            path,
+            device="cpu",
+            local_files_only=True,
+            trust_remote_code=False,
+            model_kwargs={"use_safetensors": True},
+        )
     if name == "legalbert":
         from transformers import AutoModel, AutoTokenizer
 
-        tokenizer = AutoTokenizer.from_pretrained(path, local_files_only=True, trust_remote_code=False)
-        model = AutoModel.from_pretrained(path, local_files_only=True,
-                                          trust_remote_code=False, use_safetensors=True)
+        tokenizer = AutoTokenizer.from_pretrained(
+            path, local_files_only=True, trust_remote_code=False,
+            revision="e8caa122d3b333467f1ca8f88dccc1b16588dc08",
+        )
+        model = AutoModel.from_pretrained(
+            path, local_files_only=True, trust_remote_code=False, use_safetensors=True,
+            revision="e8caa122d3b333467f1ca8f88dccc1b16588dc08",
+        )
         model.eval()
         return tokenizer, model
     raise ValueError("Unsupported encoder")
@@ -61,15 +74,21 @@ def encode_local(name: str, path: Path, texts: list[str]) -> list[list[float]]:
     with _ENCODER_LOCK:
         encoder = _load(name, str(path))
         if name == "granite":
-            return encoder.encode(texts, normalize_embeddings=True, batch_size=4,
-                                  show_progress_bar=False).tolist()
+            return encoder.encode(
+                texts, normalize_embeddings=True, batch_size=4, show_progress_bar=False
+            ).tolist()
         import torch
 
         tokenizer, model = encoder
         vectors = []
         for start in range(0, len(texts), 4):
-            batch = tokenizer(texts[start:start + 4], padding=True, truncation=True,
-                              max_length=512, return_tensors="pt")
+            batch = tokenizer(
+                texts[start : start + 4],
+                padding=True,
+                truncation=True,
+                max_length=512,
+                return_tensors="pt",
+            )
             with torch.inference_mode():
                 hidden = model(**batch).last_hidden_state
                 mask = batch["attention_mask"].unsqueeze(-1)
@@ -90,12 +109,13 @@ def semantic_order(ids: list[str], vectors: list[list[float]]) -> list[str]:
         if not norm:
             raise ValueError("Zero embedding")
         normalized.append([x / norm for x in vec])
-    scores = [sum(a * b for a, b in zip(normalized[0], vec, strict=True))
-              for vec in normalized[1:]]
+    scores = [sum(a * b for a, b in zip(normalized[0], vec, strict=True)) for vec in normalized[1:]]
     return [ids[i] for i in sorted(range(len(ids)), key=lambda i: (-scores[i], ids[i]))]
 
 
-def rank_candidates(query: str, hits: list[dict], *, encoders=None, encode=encode_local) -> list[dict]:
+def rank_candidates(
+    query: str, hits: list[dict], *, encoders=None, encode=encode_local
+) -> list[dict]:
     """Reorder the bounded BM25 candidates, preserving provenance and ranks."""
     if len(hits) > MAX_CANDIDATES or len(query) > 1000:
         raise ValueError("Hybrid retrieval budget exceeded")
@@ -115,9 +135,14 @@ def rank_candidates(query: str, hits: list[dict], *, encoders=None, encode=encod
     ordered = fuse_rankings(rankings, len(ids)) if encoders else ids
     by_id = dict(zip(ids, hits, strict=True))
     return [
-        {**by_id[key], "retrieval_mode": "hybrid_rerank" if encoders else "bm25",
-         "retrieval_models": labels, "retrieval_ranks": {
-             label: ranking.index(key) + 1 for label, ranking in zip(labels, rankings, strict=True)
-         }}
+        {
+            **by_id[key],
+            "retrieval_mode": "hybrid_rerank" if encoders else "bm25",
+            "retrieval_models": labels,
+            "retrieval_ranks": {
+                label: ranking.index(key) + 1
+                for label, ranking in zip(labels, rankings, strict=True)
+            },
+        }
         for key in ordered
     ]

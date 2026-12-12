@@ -4,7 +4,8 @@ Each section is its own edition; each distinct normalized text hash is a new
 revision. Rechecking the same text updates only the observation timestamp.
 The revision label is a hash prefix, not an official legislative revision date.
 """
-from datetime import datetime, timezone
+
+from datetime import UTC, datetime
 from hashlib import sha256
 from uuid import uuid4
 
@@ -25,31 +26,47 @@ def _validate(statute: Statute) -> datetime:
     observed = datetime.fromisoformat(statute.fetched_at)
     if observed.tzinfo is None:
         raise ValueError("Statute observation must include a timezone")
-    return observed.astimezone(timezone.utc).replace(tzinfo=None)
+    return observed.astimezone(UTC).replace(tzinfo=None)
 
 
 async def archive_statute(session, statute: Statute) -> str:
     """Add a revision or recheck existing text. Caller controls transaction."""
     now = _validate(statute)
     source = await get_or_create_source(
-        session, name=RI_SOURCE_NAME, edition=statute.section,
-        revision=statute.text_sha256[:50], published_on=None,
-        source_url=statute.url, now=now,
+        session,
+        name=RI_SOURCE_NAME,
+        edition=statute.section,
+        revision=statute.text_sha256[:50],
+        published_on=None,
+        source_url=statute.url,
+        now=now,
     )
-    rows = await session.execute(select(LegalSourceSection).where(
-        LegalSourceSection.source_id == source.id,
-        LegalSourceSection.section_id == statute.section,
-    ))
+    rows = await session.execute(
+        select(LegalSourceSection).where(
+            LegalSourceSection.source_id == source.id,
+            LegalSourceSection.section_id == statute.section,
+        )
+    )
     existing = rows.scalars().first()
     if existing is None:
-        session.add(LegalSourceSection(
-            id=str(uuid4()), source_id=source.id, section_id=statute.section,
-            title=f"R.I. Gen. Laws § {statute.section}", text=statute.text,
-            text_sha256=statute.text_sha256, url=statute.url,
-            revision_note="observed snapshot", fetched_at=now,
-        ))
-    elif (existing.text_sha256 != statute.text_sha256 or existing.text != statute.text
-          or existing.url != statute.url):
+        session.add(
+            LegalSourceSection(
+                id=str(uuid4()),
+                source_id=source.id,
+                section_id=statute.section,
+                title=f"R.I. Gen. Laws § {statute.section}",
+                text=statute.text,
+                text_sha256=statute.text_sha256,
+                url=statute.url,
+                revision_note="observed snapshot",
+                fetched_at=now,
+            )
+        )
+    elif (
+        existing.text_sha256 != statute.text_sha256
+        or existing.text != statute.text
+        or existing.url != statute.url
+    ):
         raise ValueError("Conflicting archived statute revision")
     source.fetched_at = max(source.fetched_at, now)
     await session.flush()
@@ -63,16 +80,25 @@ async def load_archived_statute(session, section: str) -> Statute:
     rows = await session.execute(
         select(LegalSource, LegalSourceSection)
         .join(LegalSourceSection, LegalSourceSection.source_id == LegalSource.id)
-        .where(LegalSource.name == RI_SOURCE_NAME, LegalSource.edition == section,
-               LegalSourceSection.section_id == section)
-        .order_by(LegalSource.fetched_at.desc(), LegalSource.id.desc()).limit(1)
+        .where(
+            LegalSource.name == RI_SOURCE_NAME,
+            LegalSource.edition == section,
+            LegalSourceSection.section_id == section,
+        )
+        .order_by(LegalSource.fetched_at.desc(), LegalSource.id.desc())
+        .limit(1)
     )
     pair = rows.first()
     if pair is None:
         raise ValueError("No stored statute snapshot; ask the operator to ingest it")
     source, row = pair
-    result = Statute(section, row.url, row.text, row.text_sha256,
-                     source.fetched_at.replace(tzinfo=timezone.utc).isoformat(),
-                     retrieval_mode="stored")
+    result = Statute(
+        section,
+        row.url,
+        row.text,
+        row.text_sha256,
+        source.fetched_at.replace(tzinfo=UTC).isoformat(),
+        retrieval_mode="stored",
+    )
     _validate(result)
     return result

@@ -3,8 +3,9 @@
 Operator supplies vectors from one reviewed local encoder revision. This
 bounded in-memory index is intended for evaluation before persistent indexing.
 """
-from dataclasses import dataclass
+
 import math
+from dataclasses import dataclass
 
 
 def unit(vector):
@@ -42,11 +43,19 @@ class SemanticIndex:
             keys.add(key)
 
     def search(self, vector, *, corpus, jurisdiction, encoder_revision, limit=12):
-        if not corpus or not jurisdiction or encoder_revision != self.encoder_revision or not 1 <= limit <= 50:
+        if (
+            not corpus
+            or not jurisdiction
+            or encoder_revision != self.encoder_revision
+            or not 1 <= limit <= 50
+        ):
             raise ValueError("Invalid search scope or encoder revision")
         q = unit(vector)
         if len(q) != self.width:
             raise ValueError("Query dimensions mismatch")
-        hits = [(sum(a*b for a,b in zip(q,v)), c) for c,v in self.rows
-                if c.corpus == corpus and c.jurisdiction == jurisdiction]
-        return [c for _,c in sorted(hits,key=lambda h:(-h[0],h[1].opinion_id))[:limit]]
+        hits = [
+            (sum(a * b for a, b in zip(q, v)), c)
+            for c, v in self.rows
+            if c.corpus == corpus and c.jurisdiction == jurisdiction
+        ]
+        return [c for _, c in sorted(hits, key=lambda h: (-h[0], h[1].opinion_id))[:limit]]

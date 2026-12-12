@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Import a reviewed Rhode Island CAP JSONL batch into a separate local archive."""
 import argparse
-import hashlib
 import json
 import sys
 from pathlib import Path

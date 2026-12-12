@@ -199,22 +199,18 @@ def rank_case_passages(query: str, hits: list[dict[str, Any]]) -> list[dict[str,
     """
     if not hits:
         return []
-    cases = [
-        {"source_id": str(i), "text": hit["text"]}
-        for i, hit in enumerate(hits)
-    ]
+    cases = [{"source_id": str(i), "text": hit["text"]} for i, hit in enumerate(hits)]
     ranked = rank_cases(query, cases, limit=len(cases))
     indices = [int(item["case"]["source_id"]) for item in ranked]
     seen = set(indices)
-    return [hits[i] for i in indices] + [
-        hit for i, hit in enumerate(hits) if i not in seen
-    ]
+    return [hits[i] for i in indices] + [hit for i, hit in enumerate(hits) if i not in seen]
 
 
 async def search_ri_statute(query: str):
     """Fetch one explicitly named, allowlisted section; never forward the query."""
     sections = [
-        section for section in SOURCES
+        section
+        for section in SOURCES
         if re.search(r"(?<![\d.\-])" + re.escape(section) + r"(?![\d.\-])", query)
     ]
     if len(sections) != 1:
@@ -233,7 +229,9 @@ async def search_federal_statute(query: str):
     from app.database import AsyncSessionLocal
     from app.services.legal_sources.govinfo import CHAPTERS, load_federal_section
 
-    matches = re.findall(r"\b35\s+U\.?S\.?C\.?\s*(?:§\s*|section\s+)?(\d+)(?![\d.])", query, flags=re.IGNORECASE)
+    matches = re.findall(
+        r"\b35\s+U\.?S\.?C\.?\s*(?:§\s*|section\s+)?(\d+)(?![\d.])", query, flags=re.IGNORECASE
+    )
     if len(matches) != 1 or matches[0] not in CHAPTERS:
         raise ValueError("Name exactly one archived section, e.g. 35 U.S.C. § 101")
     async with AsyncSessionLocal() as session:
@@ -258,6 +256,7 @@ async def search_archived_cases(query: str):
     """Read the configured public archive; never accept file paths from users."""
     import asyncio
     import json
+
     from app.services.legal_sources.case_archive import search
 
     configured = configured_case_archive()
@@ -266,26 +265,48 @@ async def search_archived_cases(query: str):
     path, corpus = configured
     import os
     from pathlib import Path
+
     snapshot = os.environ.get("COUNSEL_SEMANTIC_SNAPSHOT", "").strip()
     if snapshot:
         from app.services.legal_sources.semantic_archive import retrieve
+
         model = os.environ.get("COUNSEL_GRANITE_DIR", "").strip()
         revision = os.environ.get("COUNSEL_GRANITE_REVISION", "").strip()
         if not Path(snapshot).is_absolute() or not Path(model).is_absolute():
             raise ValueError("Absolute semantic snapshot and model paths required")
-        hits = await asyncio.to_thread(retrieve, path, Path(snapshot), query, corpus=corpus,
-                                       jurisdiction="US-RI", model_dir=Path(model), revision=revision)
+        hits = await asyncio.to_thread(
+            retrieve,
+            path,
+            Path(snapshot),
+            query,
+            corpus=corpus,
+            jurisdiction="US-RI",
+            model_dir=Path(model),
+            revision=revision,
+        )
     else:
-        hits = await asyncio.to_thread(search, path, query, corpus=corpus, jurisdiction="US-RI", limit=12)
+        hits = await asyncio.to_thread(
+            search, path, query, corpus=corpus, jurisdiction="US-RI", limit=12
+        )
     out = []
     for hit in hits:
         # Flattened and unattributed records are for retrieval evaluation only.
-        if hit["opinion_type"].lower() not in {"majority", "dissent", "concurrence", "concurring", "per curiam"}:
+        if hit["opinion_type"].lower() not in {
+            "majority",
+            "dissent",
+            "concurrence",
+            "concurring",
+            "per curiam",
+        }:
             continue
         if not all(hit[k] for k in ("title", "court", "decision_date", "source_locator")):
             continue
         citations = json.loads(hit["citations_json"])
-        if not isinstance(citations, list) or not citations or not all(isinstance(c, str) for c in citations):
+        if (
+            not isinstance(citations, list)
+            or not citations
+            or not all(isinstance(c, str) for c in citations)
+        ):
             continue
         hit["citation"] = citations[0]
         hit["excerpt"] = best_excerpt(hit["text"], query)
@@ -307,11 +328,18 @@ async def check_citation(citation: str) -> dict[str, Any]:
         logger.warning("Deep research: citation check for %r failed: %s", citation, e)
         return {"citation": citation, "status": "error", "detail": type(e).__name__}
     from app.services.legal_sources.authority import citation_relationships
-    flagged = [c.model_dump(mode="json") for c in (result.negative_citations + result.caution_citations)[:10] if c.context_found]
+
+    flagged = [
+        c.model_dump(mode="json")
+        for c in (result.negative_citations + result.caution_citations)[:10]
+        if c.context_found
+    ]
     return {
         "citation": citation,
         "citation_relationships": citation_relationships(result.case_id, flagged),
-        "status": "checked" if result.analysis_basis == "language_near_citation" else "undetermined",
+        "status": "checked"
+        if result.analysis_basis == "language_near_citation"
+        else "undetermined",
         "case_name": result.case_name,
         "method": result.method,
         "analysis_basis": result.analysis_basis,

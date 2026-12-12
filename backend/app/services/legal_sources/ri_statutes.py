@@ -1,6 +1,7 @@
 """Operator/test retrieval of official Rhode Island record-relief statutes."""
+
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from hashlib import sha256
 from html.parser import HTMLParser
 
@@ -51,20 +52,26 @@ class Statute:
 async def fetch_statute(section: str) -> Statute:
     """One request, fixed official URL, no redirects or automatic retries."""
     url = SOURCES[section]
-    async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
-        async with client.stream("GET", url, headers={"User-Agent": "SmartProBono-Counsel/0.1 (statute research)"}) as response:
-            response.raise_for_status()
-            if "html" not in response.headers.get("content-type", "").lower():
-                raise ValueError("Expected official HTML")
-            body = bytearray()
-            async for chunk in response.aiter_bytes():
-                body.extend(chunk)
-                if len(body) > MAX_BYTES:
-                    raise ValueError("Statute response exceeds size limit")
-            encoding = response.encoding or "utf-8"
+    async with (
+        httpx.AsyncClient(timeout=20, follow_redirects=False) as client,
+        client.stream(
+            "GET", url, headers={"User-Agent": "SmartProBono-Counsel/0.1 (statute research)"}
+        ) as response,
+    ):
+        response.raise_for_status()
+        if "html" not in response.headers.get("content-type", "").lower():
+            raise ValueError("Expected official HTML")
+        body = bytearray()
+        async for chunk in response.aiter_bytes():
+            body.extend(chunk)
+            if len(body) > MAX_BYTES:
+                raise ValueError("Statute response exceeds size limit")
+        encoding = response.encoding or "utf-8"
     parser = _Text()
     parser.feed(body.decode(encoding, errors="strict"))
     text = " ".join(" ".join(parser.parts).split())
     if section not in text or len(text) < 300:
         raise ValueError("Expected statute section missing")
-    return Statute(section, url, text, sha256(text.encode()).hexdigest(), datetime.now(timezone.utc).isoformat())
+    return Statute(
+        section, url, text, sha256(text.encode()).hexdigest(), datetime.now(UTC).isoformat()
+    )

@@ -27,16 +27,16 @@ from app.models.deep_research import (
 )
 from app.services.deep_research.pipeline import ResearchRunner, RunConfig, SynthesisError
 from app.services.deep_research.planner import (
+    TOOL_ARCHIVED_CASES,
     TOOL_CASE_LAW,
     TOOL_DOCUMENTS,
-    TOOL_RI_STATUTES,
     TOOL_FEDERAL_STATUTES,
-    TOOL_ARCHIVED_CASES,
+    TOOL_RI_STATUTES,
     PlanningError,
     plan_research,
 )
-from app.services.llm_clients import make_openai, research_model
 from app.services.deep_research.tools import configured_case_archive
+from app.services.llm_clients import make_openai, research_model
 
 logger = logging.getLogger(__name__)
 
@@ -90,7 +90,13 @@ class DeepResearchService:
     @staticmethod
     def tools_available() -> dict[str, bool]:
         """Case law needs CourtListener; the citation check additionally needs a token."""
-        return {TOOL_DOCUMENTS: True, TOOL_CASE_LAW: True, TOOL_RI_STATUTES: True, TOOL_FEDERAL_STATUTES: True, TOOL_ARCHIVED_CASES: configured_case_archive() is not None}
+        return {
+            TOOL_DOCUMENTS: True,
+            TOOL_CASE_LAW: True,
+            TOOL_RI_STATUTES: True,
+            TOOL_FEDERAL_STATUTES: True,
+            TOOL_ARCHIVED_CASES: configured_case_archive() is not None,
+        }
 
     @staticmethod
     def citation_check_available() -> bool:

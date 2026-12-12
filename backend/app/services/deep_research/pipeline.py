@@ -41,17 +41,23 @@ from app.services.deep_research.passages import (
     join_refs_in_text,
     verify_claim_quote,
 )
-from app.services.deep_research.planner import TOOL_CASE_LAW, TOOL_DOCUMENTS, TOOL_RI_STATUTES, TOOL_FEDERAL_STATUTES, TOOL_ARCHIVED_CASES
+from app.services.deep_research.planner import (
+    TOOL_ARCHIVED_CASES,
+    TOOL_CASE_LAW,
+    TOOL_DOCUMENTS,
+    TOOL_FEDERAL_STATUTES,
+    TOOL_RI_STATUTES,
+)
 from app.services.deep_research.tools import (
     PASSAGE_MAX_CHARS,
     ToolBudget,
     ToolBudgetExhausted,
     check_citation,
+    search_archived_cases,
     search_case_law,
+    search_federal_statute,
     search_firm_documents,
     search_ri_statute,
-    search_federal_statute,
-    search_archived_cases,
 )
 from app.services.job_queue import job_manager
 from app.services.llm_clients import openai_chat, research_model
@@ -151,7 +157,8 @@ def build_answer_prompt(question: str, passages: list[Any], allow_followup: bool
     compact = (settings.llm_max_output_tokens or 1000) <= 500
     answer_shape = (
         "one short sentence with a reference; at most one claim and one short exact quote"
-        if compact else "2-6 sentences, each claim followed by its refs"
+        if compact
+        else "2-6 sentences, each claim followed by its refs"
     )
     return (
         "You are a legal research assistant. Answer the sub-question using ONLY the "
@@ -161,8 +168,9 @@ def build_answer_prompt(question: str, passages: list[Any], allow_followup: bool
         "say so in the answer and return no claims. Distinguish statutory provisions from editorial notes and historical versions. Never cite a ref that does not "
         "appear below and never name a case that is not in the passages.\n\n"
         f"SUB-QUESTION: {question}\n\n"
-        'Return STRICT JSON: {"answer": "' + answer_shape +
-        ' in square brackets like [P1] or [P2, P5]", '
+        'Return STRICT JSON: {"answer": "'
+        + answer_shape
+        + ' in square brackets like [P1] or [P2, P5]", '
         '"claims": [{"text": "one sentence", "refs": ["P1"], "quote": "verbatim passage"}], '
         f"{followup}}}\n\n"
         f"{UNTRUSTED_CONTENT_RULE}\n\n"
@@ -176,7 +184,8 @@ def build_synthesis_prompt(question: str, steps: list[StepLog], passages: list[A
     compact = (settings.llm_max_output_tokens or 1000) <= 500
     answer_shape = (
         "one or two concise sentences with inline refs; no headings"
-        if compact else "markdown: a direct answer first, then headed sections as needed"
+        if compact
+        else "markdown: a direct answer first, then headed sections as needed"
     )
     return (
         "You are a senior legal researcher writing up the results of a multi-step "
@@ -187,10 +196,15 @@ def build_synthesis_prompt(question: str, steps: list[StepLog], passages: list[A
         "ref and never name a case or document that is not in the passages. Where "
         "the research did not settle a point, say so plainly. Distinguish operative statutory text from editorial or historical notes, and identify historical editions when citing them.\n\n"
         f"QUESTION: {question}\n\n"
-        'Return STRICT JSON: {"answer": "' + answer_shape +
-        '", "key_findings": [{"text": "one sentence", '
+        'Return STRICT JSON: {"answer": "'
+        + answer_shape
+        + '", "key_findings": [{"text": "one sentence", '
         '"refs": ["P1"]}], "open_questions": ["what the research could not settle"]}\n\n'
-        + ("Use at most one key finding and one short open question. Keep JSON compact.\n\n" if compact else "")
+        + (
+            "Use at most one key finding and one short open question. Keep JSON compact.\n\n"
+            if compact
+            else ""
+        )
         + f"{UNTRUSTED_CONTENT_RULE}\n\n"
         "SUB-ANSWERS:\n"
         + untrusted_block("Sub-answers from the research steps", findings)
@@ -290,6 +304,7 @@ class ResearchRunner:
 
     async def _case_law_tool(self, step_id: str, query: str) -> int:
         from app.services.legal_sources.authority import authority_metadata
+
         hits = await search_case_law(query)
         added = 0
         for h in hits:
@@ -305,7 +320,9 @@ class ResearchRunner:
                 citation=h.get("citation"),
                 url=h.get("url"),
                 court=h.get("court"),
-                authority_metadata=authority_metadata(h.get("court_id"), forum_id=self.config.forum_id),
+                authority_metadata=authority_metadata(
+                    h.get("court_id"), forum_id=self.config.forum_id
+                ),
                 date_filed=h.get("date_filed"),
                 score=float(h["score"]) if h.get("score") is not None else None,
             )
@@ -319,13 +336,20 @@ class ResearchRunner:
         # silently omitting the end of a long statute.
         added = 0
         for offset in range(0, len(statute.text), PASSAGE_MAX_CHARS - 300):
-            text = statute.text[offset:offset + PASSAGE_MAX_CHARS]
+            text = statute.text[offset : offset + PASSAGE_MAX_CHARS]
             passage = self.store.add(
                 f"ri_statute:{statute.section}:{statute.text_sha256}:{statute.retrieval_mode}:{offset}",
-                step_id, source_type="statute", title=f"R.I. Gen. Laws § {statute.section}",
-                citation=f"R.I. Gen. Laws § {statute.section}", text=text,
-                excerpt_source="stored_statute" if statute.retrieval_mode == "stored" else "official_statute", url=statute.url,
-                text_sha256=statute.text_sha256, fetched_at=statute.fetched_at,
+                step_id,
+                source_type="statute",
+                title=f"R.I. Gen. Laws § {statute.section}",
+                citation=f"R.I. Gen. Laws § {statute.section}",
+                text=text,
+                excerpt_source="stored_statute"
+                if statute.retrieval_mode == "stored"
+                else "official_statute",
+                url=statute.url,
+                text_sha256=statute.text_sha256,
+                fetched_at=statute.fetched_at,
             )
             if passage is not None:
                 added += 1
@@ -339,12 +363,15 @@ class ResearchRunner:
         for offset in range(0, len(section.text), PASSAGE_MAX_CHARS - 300):
             passage = self.store.add(
                 f"federal_statute:2024:{section.section}:{section.text_sha256}:{offset}",
-                step_id, source_type="statute",
+                step_id,
+                source_type="statute",
                 title=f"35 U.S.C. § {section.section} (2024 Edition)",
                 citation=f"35 U.S.C. § {section.section} (2024 Edition)",
-                text=section.text[offset:offset + PASSAGE_MAX_CHARS],
-                excerpt_source="stored_statute", url=section.url,
-                text_sha256=section.text_sha256, fetched_at=section.fetched_at,
+                text=section.text[offset : offset + PASSAGE_MAX_CHARS],
+                excerpt_source="stored_statute",
+                url=section.url,
+                text_sha256=section.text_sha256,
+                fetched_at=section.fetched_at,
             )
             if passage is not None:
                 added += 1
@@ -356,17 +383,35 @@ class ResearchRunner:
         hits = await search_archived_cases(query)
         added = 0
         for hit in hits:
-            metadata = {k: hit[k] for k in ("corpus", "case_id", "opinion_id", "opinion_type",
-                        "jurisdiction", "source_locator", "precedential_status", "retrieval_mode",
-                        "retrieval_models", "retrieval_ranks")}
+            metadata = {
+                k: hit[k]
+                for k in (
+                    "corpus",
+                    "case_id",
+                    "opinion_id",
+                    "opinion_type",
+                    "jurisdiction",
+                    "source_locator",
+                    "precedential_status",
+                    "retrieval_mode",
+                    "retrieval_models",
+                    "retrieval_ranks",
+                )
+            }
             if hit.get("encoder_revision"):
                 metadata["encoder_revision"] = hit["encoder_revision"]
             passage = self.store.add(
                 f"archive:{hit['corpus']}:{hit['case_id']}:{hit['opinion_id']}:{hit['text_sha256']}",
-                step_id, source_type="archived_case", title=hit["title"],
-                citation=hit["citation"], text=hit["excerpt"], excerpt_source="historical_opinion",
-                court=hit["court"], date_filed=hit["decision_date"],
-                text_sha256=hit["text_sha256"], archive_metadata=metadata,
+                step_id,
+                source_type="archived_case",
+                title=hit["title"],
+                citation=hit["citation"],
+                text=hit["excerpt"],
+                excerpt_source="historical_opinion",
+                court=hit["court"],
+                date_filed=hit["decision_date"],
+                text_sha256=hit["text_sha256"],
+                archive_metadata=metadata,
             )
             if passage is not None:
                 added += 1
@@ -603,9 +648,21 @@ class ResearchRunner:
                 ),
                 "case_law_searched": case_law_searched,
                 "courtlistener_contacted": case_law_searched or bool(treatment),
-                "ri_statutes_searched": any(c["tool"] == TOOL_RI_STATUTES and "error" not in c for step in self.steps for c in step.tool_calls),
-                "federal_statutes_searched": any(c["tool"] == TOOL_FEDERAL_STATUTES and "error" not in c for step in self.steps for c in step.tool_calls),
-                "archived_cases_searched": any(c["tool"] == TOOL_ARCHIVED_CASES and "error" not in c for step in self.steps for c in step.tool_calls),
+                "ri_statutes_searched": any(
+                    c["tool"] == TOOL_RI_STATUTES and "error" not in c
+                    for step in self.steps
+                    for c in step.tool_calls
+                ),
+                "federal_statutes_searched": any(
+                    c["tool"] == TOOL_FEDERAL_STATUTES and "error" not in c
+                    for step in self.steps
+                    for c in step.tool_calls
+                ),
+                "archived_cases_searched": any(
+                    c["tool"] == TOOL_ARCHIVED_CASES and "error" not in c
+                    for step in self.steps
+                    for c in step.tool_calls
+                ),
                 "tool_calls": self.budget.used,
                 "tool_call_cap": self.budget.max_calls,
                 "passages_collected": len(self.store),

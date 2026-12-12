@@ -4,15 +4,16 @@ Not a citator. Never infer jurisdiction, majority status, or current validity.
 Separate from the tenant database and public statute archive. Ingest only
 reviewed public exports; no network calls or model dependencies here.
 """
+
 from __future__ import annotations
 
-from contextlib import closing
 import hashlib
 import json
 import re
 import sqlite3
+from collections.abc import Iterable
+from contextlib import closing
 from pathlib import Path
-from typing import Iterable
 
 MAX_RECORDS = 1000
 MAX_BATCH_BYTES = 32 * 1024 * 1024
@@ -40,8 +41,20 @@ CREATE TRIGGER IF NOT EXISTS opinions_ai AFTER INSERT ON opinions BEGIN
     INSERT INTO opinion_fts(rowid, title, text) VALUES (new.rowid, new.title, new.text);
 END;
 """
-FIELDS = ("corpus", "case_id", "opinion_id", "opinion_type", "jurisdiction", "court",
-          "title", "decision_date", "citations_json", "source_locator", "text_sha256", "text")
+FIELDS = (
+    "corpus",
+    "case_id",
+    "opinion_id",
+    "opinion_type",
+    "jurisdiction",
+    "court",
+    "title",
+    "decision_date",
+    "citations_json",
+    "source_locator",
+    "text_sha256",
+    "text",
+)
 
 
 def normalize_ri_opinions(record: dict) -> list[dict]:
@@ -56,20 +69,24 @@ def normalize_ri_opinions(record: dict) -> list[dict]:
         text = opinion.get("text")
         if not isinstance(text, str) or not text.strip():
             continue
-        result.append({
-            "corpus": "cap-ri-structured",
-            "case_id": case["source_id"],
-            "opinion_id": str(index),
-            "opinion_type": str(opinion.get("type") or "unknown"),
-            "jurisdiction": case["jurisdiction"],
-            "court": str((record.get("court") or {}).get("name") or ""),
-            "title": case["title"],
-            "decision_date": str(case["decision_date"] or ""),
-            "citations_json": json.dumps(case["citations"], ensure_ascii=False),
-            "source_locator": str(record.get("frontend_url") or f"CAP case ID {case['source_id']}"),
-            "text": text,
-            "text_sha256": hashlib.sha256(text.encode()).hexdigest(),
-        })
+        result.append(
+            {
+                "corpus": "cap-ri-structured",
+                "case_id": case["source_id"],
+                "opinion_id": str(index),
+                "opinion_type": str(opinion.get("type") or "unknown"),
+                "jurisdiction": case["jurisdiction"],
+                "court": str((record.get("court") or {}).get("name") or ""),
+                "title": case["title"],
+                "decision_date": str(case["decision_date"] or ""),
+                "citations_json": json.dumps(case["citations"], ensure_ascii=False),
+                "source_locator": str(
+                    record.get("frontend_url") or f"CAP case ID {case['source_id']}"
+                ),
+                "text": text,
+                "text_sha256": hashlib.sha256(text.encode()).hexdigest(),
+            }
+        )
     return result
 
 
@@ -97,20 +114,31 @@ def ingest(path: Path, records: Iterable[dict]) -> dict:
                 raise ValueError("Missing provenance")
             key = values[:3]
             previous = db.execute(
-                "SELECT corpus,case_id,opinion_id,opinion_type,jurisdiction,court,title,decision_date,citations_json,source_locator,text_sha256,text FROM opinions WHERE corpus=? AND case_id=? AND opinion_id=?", key
+                "SELECT corpus,case_id,opinion_id,opinion_type,jurisdiction,court,title,decision_date,"
+                "citations_json,source_locator,text_sha256,text FROM opinions "
+                "WHERE corpus=? AND case_id=? AND opinion_id=?",
+                key,
             ).fetchone()
             if previous is not None:
                 if previous != values:
-                    raise ValueError("Conflicting case record; use a separately reviewed corpus version")
+                    raise ValueError(
+                        "Conflicting case record; use a separately reviewed corpus version"
+                    )
                 unchanged += 1
             else:
-                db.execute("INSERT INTO opinions (corpus,case_id,opinion_id,opinion_type,jurisdiction,court,title,decision_date,citations_json,source_locator,text_sha256,text) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", values)
+                db.execute(
+                    "INSERT INTO opinions (corpus,case_id,opinion_id,opinion_type,jurisdiction,court,"
+                    "title,decision_date,citations_json,source_locator,text_sha256,text) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                    values,
+                )
                 inserted += 1
     return {"inserted": inserted, "unchanged": unchanged}
 
 
-def search(path: Path, query: str, *, corpus: str, jurisdiction: str | None = None,
-           limit: int = 10) -> list[dict]:
+def search(
+    path: Path, query: str, *, corpus: str, jurisdiction: str | None = None, limit: int = 10
+) -> list[dict]:
     """Read-only FTS5 BM25. Escape terms; no SQL/FTS syntax from caller."""
     if not 1 <= limit <= 50 or not corpus or len(query) > 1000:
         raise ValueError("Invalid search parameters")

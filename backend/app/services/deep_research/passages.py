@@ -68,9 +68,21 @@ class Passage:
             "date_filed": self.date_filed,
             "score": self.score,
             "sub_question_ids": list(self.sub_question_ids),
-            **({"authority_metadata": self.authority_metadata} if self.authority_metadata is not None else {}),
-            **({"text_sha256": self.text_sha256, "fetched_at": self.fetched_at} if self.source_type == "statute" else {}),
-            **({"text_sha256": self.text_sha256, "archive_metadata": self.archive_metadata} if self.source_type == "archived_case" else {}),
+            **(
+                {"authority_metadata": self.authority_metadata}
+                if self.authority_metadata is not None
+                else {}
+            ),
+            **(
+                {"text_sha256": self.text_sha256, "fetched_at": self.fetched_at}
+                if self.source_type == "statute"
+                else {}
+            ),
+            **(
+                {"text_sha256": self.text_sha256, "archive_metadata": self.archive_metadata}
+                if self.source_type == "archived_case"
+                else {}
+            ),
         }
 
 

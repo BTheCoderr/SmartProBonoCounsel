@@ -1,4 +1,5 @@
 """Offline lexical retrieval baseline for CAP experiments, not legal advice."""
+
 import re
 from collections import Counter
 from math import log
