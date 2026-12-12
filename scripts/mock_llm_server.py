@@ -105,6 +105,17 @@ def _support_for(prompt: str) -> dict:
 
 def complete(messages: list[dict]) -> str:
     user = next((m.get("content", "") for m in reversed(messages) if m.get("role") == "user"), "")
+    # Explicitly synthetic archive journey; never route production requests here.
+    if "Synthetic archive orchid memo journey" in user:
+        quote = "The synthetic orchid agreement requires thirty days notice."
+        if '"sub_questions"' in user:
+            return json.dumps({"sub_questions":[{"question":"Synthetic archive orchid memo journey","tools":["archived_cases"]}]})
+        if '"key_findings"' in user:
+            return json.dumps({"answer":quote+" [P1]","key_findings":[{"text":quote,"refs":["P1"]}],"open_questions":["Synthetic example; current law not verified."]})
+        if "SUB-QUESTION:" in user:
+            if quote not in user:
+                return json.dumps({"answer":"No synthetic evidence retrieved.","claims":[],"followup":""})
+            return json.dumps({"answer":quote+" [P1]","claims":[{"text":quote,"refs":["P1"],"quote":quote}],"followup":""})
     compact = user.replace(" ", "")
     if '"claims":[' in compact:
         return json.dumps(_grounding_for(user))
