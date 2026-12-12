@@ -1,0 +1,77 @@
+name: Authenticated research memo journey
+on:
+  push:
+    branches: ['integration/groq-courtlistener']
+    paths: ['.github/workflows/research-memo-journey.yml', 'frontend/e2e/journeys/research-memo.spec.ts']
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      DEBUG: 'true'
+      SECRET_KEY: test-secret-key-for-ci-only-not-production
+      ENCRYPTION_SALT: test-salt-for-ci-only
+      OPENAI_API_KEY: mock-key-for-the-mock-provider
+      OPENAI_BASE_URL: http://127.0.0.1:8089/v1
+      EMBEDDING_BASE_URL: http://127.0.0.1:8089/v1
+      EMBEDDING_MODEL: hash-768
+      EMBEDDING_DIMENSIONS: '768'
+      UPLOAD_DIR: ${{ github.workspace }}/.journeys/data/uploads
+      CHROMA_PERSIST_DIR: ${{ github.workspace }}/.journeys/data/chroma
+      DATABASE_URL: sqlite+aiosqlite:///${{ github.workspace }}/.journeys/data/casecite.db
+      CORS_ORIGINS: http://localhost:3000
+      COUNSEL_CASE_ARCHIVE_PATH: ${{ github.workspace }}/.journeys/data/synthetic-cases.sqlite
+      COUNSEL_CASE_ARCHIVE_CORPUS: cap-ri-reviewed-ci-synthetic-memo
+      JOURNEYS: '1'
+      JOURNEYS_BACKEND_URL: http://localhost:8000
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: |
+          pip install -r backend/requirements.lock
+          cd frontend && npm ci && npx playwright install --with-deps chromium && cd ..
+          mkdir -p "$UPLOAD_DIR" "$CHROMA_PERSIST_DIR"
+      - run: |
+          (cd backend && python - <<'PY'
+          import os
+          from pathlib import Path
+          from app.services.legal_sources.case_archive import ingest, normalize_ri_opinions
+          fixture = {"id":123,"jurisdiction":{"slug":"ri"},"name_abbreviation":"Synthetic test only",
+              "court":{"name":"Synthetic test court"},"decision_date":"2000-01-01",
+              "citations":[{"cite":"SYNTHETIC FIXTURE"}],
+              "casebody":{"data":{"opinions":[{"type":"majority","text":"The synthetic orchid agreement requires thirty days notice."}]}}}
+          rows = normalize_ri_opinions(fixture)
+          for row in rows:
+              row["corpus"] = os.environ["COUNSEL_CASE_ARCHIVE_CORPUS"]
+          assert ingest(Path(os.environ["COUNSEL_CASE_ARCHIVE_PATH"]),rows)["inserted"]==1
+          PY
+          )
+          python scripts/mock_llm_server.py --port 8089 > .journeys/mock-llm.log 2>&1 &
+          (cd backend && python -m uvicorn app.main:app --host 127.0.0.1 --port 8000) > .journeys/backend.log 2>&1 &
+          for i in $(seq 1 90); do
+            curl -sf http://127.0.0.1:8000/health >/dev/null && curl -sf http://127.0.0.1:8089/health >/dev/null && break
+            sleep 2
+          done
+          curl -sf http://127.0.0.1:8000/health
+          curl -sf http://127.0.0.1:8089/health
+      - working-directory: frontend
+        run: npx playwright test e2e/journeys/research-memo.spec.ts --project=journeys --retries=0 --reporter=line
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: synthetic-research-memo-evidence
+          path: frontend/test-results/
+          
+          if-no-files-found: warn
+          retention-days: 7
