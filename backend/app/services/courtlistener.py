@@ -155,6 +155,19 @@ def _normalize_citation(cite: str) -> str:
     return re.sub(r"[\s.]", "", cite).lower()
 
 
+# Reporter abbreviations may contain spaces (U. S., S. Ct., F. Supp. 2d).
+# Keep the first reporter reference as the primary identity; do not accept a
+# different case merely because it appears later in a history citation.
+_REPORTER_REFERENCE = re.compile(
+    r"\b\d+\s+[A-Za-z.]+(?:\s+[A-Za-z.]+)*\s*\d*[a-z]*\s+\d+\b"
+)
+
+
+def _reporter_reference(text: str) -> str | None:
+    match = _REPORTER_REFERENCE.search(text)
+    return match.group(0) if match else None
+
+
 def _last_cited(citing_opinions: list[CitingOpinion]) -> date | None:
     """The most recent filing date among the citing opinions, if any carry one."""
     last_cited = None
@@ -579,10 +592,14 @@ class CourtListenerService(CourtListenerClientBase):
             return self._not_found_validation(citation, nearest)
 
         # The citation string that citing opinions are most likely to use.
-        cite_term = (
-            found_citations[0]
-            if found_citations
-            else (citation if self._looks_like_citation(citation) else None)
+        primary = _reporter_reference(citation)
+        cite_term = next(
+            (
+                str(cite)
+                for cite in found_citations
+                if primary and _normalize_citation(str(cite)) == _normalize_citation(primary)
+            ),
+            str(found_citations[0]) if found_citations else primary,
         )
         name_term = case_name_short or (case_name if " v. " in case_name else None)
         try:
@@ -789,8 +806,7 @@ class CourtListenerService(CourtListenerClientBase):
         """
         if self._looks_like_citation(query):
             # Extract the reporter reference from a full case citation, not the name/year.
-            match = re.search(r"\b\d+\s+[A-Za-z.]+\s*\d*[a-z]*\s+\d+\b", query)
-            wanted = _normalize_citation(match.group(0) if match else query)
+            wanted = _normalize_citation(_reporter_reference(query) or query)
             for cite in result.get("citation") or []:
                 have = _normalize_citation(str(cite))
                 if have and have == wanted:
@@ -882,8 +898,7 @@ class CourtListenerService(CourtListenerClientBase):
     def _looks_like_citation(self, text: str) -> bool:
         """Check if text looks like a legal citation."""
         # Matches patterns like "410 U.S. 113" or "123 F.3d 456"
-        citation_pattern = r"\d+\s+[A-Za-z.]+\s*\d*[a-z]*\s+\d+"
-        return bool(re.search(citation_pattern, text))
+        return _reporter_reference(text) is not None
 
 
 # Singleton instance
