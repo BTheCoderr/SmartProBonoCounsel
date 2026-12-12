@@ -1,0 +1,35 @@
+name: Release diagnostics (read-only)
+on:
+  push:
+    branches: ['integration/groq-courtlistener']
+    paths: ['.github/workflows/release-diagnostics.yml']
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install $(grep -E '^(ruff|bandit)==' backend/requirements-dev.txt)
+      - name: Generate proposed mechanical fixes (not committed)
+        run: |
+          ruff check backend/app scripts --fix || true
+          ruff format backend/app
+          python - <<'PY'
+          import subprocess, json
+          from pathlib import Path
+          for name in subprocess.check_output(["git","diff","--name-only"],text=True).splitlines():
+              if name.endswith(".py"):
+                  print("FORMAT_RESULT:"+json.dumps({"path":name,"content":Path(name).read_text()}))
+          PY
+          ruff check backend/app scripts
+          ruff format backend/app --check
+      - name: Print blocking Bandit findings
+        if: always()
+        run: bandit -r backend/app -f txt --severity-level medium
