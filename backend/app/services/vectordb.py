@@ -683,6 +683,8 @@ class SQLiteDB(VectorDBBase):
     async def get_document_chunks(
         self, document_id: str, scope: dict, limit: int = 20
     ) -> list[dict[str, Any]]:
+        if not _has_tenant_scope(scope):
+            raise ValueError("a user_id or matter_id scope is required")
         return self.index.document_chunks(self.collection_name, document_id, scope, limit)
 
     async def delete(self, ids: list[str]) -> bool:
