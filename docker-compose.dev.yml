@@ -20,7 +20,8 @@ services:
       # (DEBUG=true) the app auto-generates an ephemeral key when this is empty.
       - SECRET_KEY=${SECRET_KEY:-}
       - DEBUG=true
-      - VECTOR_DB=chroma
+      - VECTOR_DB=sqlite
+      - SQLITE_VECTOR_PATH=/app/data/vectors.sqlite3
       - CHROMA_PERSIST_DIR=/app/data/chroma
       - UPLOAD_DIR=/app/data/uploads
       - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
