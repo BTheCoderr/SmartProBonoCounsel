@@ -17,7 +17,7 @@ the latest release is supported; there are no back-ports to older versions.
 Please report vulnerabilities privately, not in a public issue or pull request.
 
 1. Use GitHub's private vulnerability reporting for the current repository (if enabled; otherwise contact the maintainer privately via their GitHub profile, not a public issue):
-   <https://github.com/BTheCoderr/casecite/security/advisories/new>
+   <https://github.com/BTheCoderr/SmartProBonoCounsel/security/advisories/new>
 2. Include a description, the affected version or commit, steps to reproduce,
    the impact you expect, and a suggested fix if you have one.
 3. You will get an acknowledgement in the advisory thread. The project is
