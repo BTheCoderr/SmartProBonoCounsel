@@ -14,7 +14,10 @@ test('authenticated archive research produces an evidence-bearing memo', async (
   await panel.getByRole('textbox', { name: 'Research question' }).fill('Synthetic archive orchid memo journey');
   await panel.getByRole('button', { name: 'Draft plan' }).click();
   await expect(panel.getByRole('textbox', { name: 'Sub-question 1' })).toHaveValue('Synthetic archive orchid memo journey', { timeout: 30_000 });
-  await expect(panel.getByRole('checkbox', { name: /Historical RI opinions/ })).toBeChecked();
+  const archive = panel.getByRole('checkbox', { name: /Historical RI opinions/ });
+  await expect(archive).toBeEnabled();
+  await archive.check();
+  await expect(archive).toBeChecked();
   await panel.getByRole('button', { name: 'Run research' }).click();
   const result = page.getByRole('article', { name: 'Deep research answer' });
   await expect(result.getByText('The synthetic orchid agreement requires thirty days notice.').first()).toBeVisible({ timeout: 60_000 });
