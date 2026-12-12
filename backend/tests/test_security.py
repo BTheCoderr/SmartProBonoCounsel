@@ -513,6 +513,8 @@ class TestMultiWorkerGuard:
         guarded = MagicMock(wraps=settings)
         guarded.vector_db = "pinecone"
         guarded.redis_url = "redis://redis:6379/0"
+        guarded.hosted_account_storage_bytes = 0
+        guarded.hosted_account_active_jobs = 0
         with (
             patch("app.main.settings", guarded),
             patch("app.database.IS_POSTGRES", True),

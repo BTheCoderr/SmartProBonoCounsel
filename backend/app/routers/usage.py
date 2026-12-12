@@ -8,7 +8,6 @@ from datetime import UTC, datetime, timedelta
 from fastapi import APIRouter, Depends, Query
 
 from app.config import settings
-
 from app.services import usage as usage_service
 from app.services.auth import TokenData, get_current_user
 from app.services.hosted_quota import read_account_allowance
