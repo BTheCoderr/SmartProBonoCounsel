@@ -30,7 +30,9 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install existing application dependencies for isolated compatibility test
-        run: pip install -r backend/requirements.lock
+        run: |
+          git show c0e292093492e9703dd12731452ebf39a9650851:backend/requirements.lock > /tmp/legacy.lock
+          pip install -r /tmp/legacy.lock
       - name: Verify actual vector service interface
         env:
           PYTHONPATH: backend
