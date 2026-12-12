@@ -22,9 +22,11 @@ class SQLiteAdapterTests(unittest.IsolatedAsyncioTestCase):
             target = Path(root) / "vectors.sqlite3"
             with (
                 patch.object(vectordb, "_db_instance", None),
-                patch.object(vectordb.settings, "vector_db", "sqlite"),
-                patch.object(vectordb.settings, "chroma_persist_dir", str(legacy)),
-                patch.object(vectordb.settings, "sqlite_vector_path", str(target)),
+                patch.object(vectordb, "settings", vectordb.settings.model_copy(update={
+                    "vector_db": "sqlite",
+                    "chroma_persist_dir": str(legacy),
+                    "sqlite_vector_path": str(target),
+                })),
             ):
                 with self.assertRaisesRegex(VectorStoreCorruptError, "offline migration"):
                     vectordb.get_vector_db()
