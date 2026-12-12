@@ -58,7 +58,7 @@ export function DeepResearchSources({ sources, styles }: DeepResearchSourcesProp
                   <span className={styles.badgeWarn}>Historical {src.archive_metadata.opinion_type} · current treatment unverified</span>
                   <div>{src.court} · {src.date_filed}</div>
                   <div>Source: {src.archive_metadata.source_locator}</div>
-                  {src.archive_metadata.retrieval_mode && <div>Retrieval: {src.archive_metadata.retrieval_mode === 'hybrid_rerank' ? 'Hybrid reranking' : 'BM25'} · {src.archive_metadata.retrieval_models?.join(' + ')}</div>}
+                  {src.archive_metadata.retrieval_mode && <div>Retrieval: {src.archive_metadata.retrieval_mode === 'independent_hybrid' ? 'Independent hybrid search' : src.archive_metadata.retrieval_mode === 'hybrid_rerank' ? 'Hybrid reranking' : 'BM25'} · {src.archive_metadata.retrieval_models?.join(' + ')}</div>}
                 </div>}
                 {src.excerpt_source === 'stored_statute' && <span className={styles.badgeWarn}>Stored text; current law not checked</span>}
                 {src.type === 'statute' && src.fetched_at && <div className={styles.muted}>{src.excerpt_source === 'stored_statute' ? 'Stored snapshot · last observed' : 'Retrieved'} {new Date(src.fetched_at).toLocaleString()}</div>}
