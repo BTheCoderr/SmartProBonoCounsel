@@ -1,0 +1,15 @@
+name: Counsel beta origin health
+on:
+  push:
+    branches: [beta/hosted]
+    paths: ['.github/workflows/beta-origin-health.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check private backend connectivity
+        run: |
+          curl --fail-with-body --silent --show-error --retry 4 --retry-delay 5 --max-time 15 https://counsel-beta-health.meetopia-baheem.workers.dev/health | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d); assert d.get("origin_reachable") is True and d.get("origin_status")==200'
