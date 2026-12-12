@@ -580,9 +580,9 @@ class CourtListenerService(CourtListenerClientBase):
 
         # The citation string that citing opinions are most likely to use.
         cite_term = (
-            found_citations[0] if found_citations else (
-                citation if self._looks_like_citation(citation) else None
-            )
+            found_citations[0]
+            if found_citations
+            else (citation if self._looks_like_citation(citation) else None)
         )
         name_term = case_name_short or (case_name if " v. " in case_name else None)
         try:
