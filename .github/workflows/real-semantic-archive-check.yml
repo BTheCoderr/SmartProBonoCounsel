@@ -1,0 +1,81 @@
+name: Real independent semantic archive retrieval
+on:
+  push:
+    branches: ['integration/groq-courtlistener']
+    paths: ['.github/workflows/real-semantic-archive-check.yml']
+permissions:
+  contents: read
+jobs:
+  semantic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install transformers==4.56.2 huggingface-hub==0.35.3 safetensors==0.6.2 sentence-transformers==5.1.0
+      - working-directory: backend
+        env:
+          HF_HUB_DISABLE_TELEMETRY: '1'
+        run: |
+          python - <<'PY'
+          import hashlib, json, tempfile, urllib.request, time
+          from pathlib import Path
+          from huggingface_hub import snapshot_download
+          from app.services.legal_sources.case_archive import ingest, search
+          from app.services.legal_sources.semantic_archive import build, retrieve, revision_key
+          from app.services.legal_sources.semantic_storage import load
+          url = "https://datasets-server.huggingface.co/rows?dataset=common-pile%2Fcaselaw_access_project&config=default&split=train&offset=0&length=24"
+          with urllib.request.urlopen(url, timeout=60) as response:
+              raw = response.read(8000001)
+          assert len(raw) <= 8000000
+          digest = hashlib.sha256(raw).hexdigest()
+          rows = [x["row"] for x in json.loads(raw)["rows"]]
+          assert len(rows) == 24 and len({r["id"] for r in rows}) == 24
+          corpus = "cap-derived-eval-" + digest
+          records = []
+          for row in rows:
+              assert row["source"] == "Caselaw Access Project" and len(row["text"]) > 100
+              body = row["text"]
+              records.append(dict(corpus=corpus,case_id=row["id"],opinion_id="flattened",
+                  opinion_type="unknown",jurisdiction="unknown",court="",title="",decision_date="",
+                  citations_json="[]",source_locator=url+" [row "+row["id"]+"]",
+                  text=body,text_sha256=hashlib.sha256(body.encode()).hexdigest()))
+          revision = "9b5b096411652ec1189c68fcfb90d0a82c5b45af"
+          model = snapshot_download("ibm-granite/granite-embedding-30m-english",revision=revision,
+                                    allow_patterns=["*.json","*.txt","*.safetensors"],max_workers=2)
+          print("Corpus SHA256:",digest,"Granite revision:",revision,flush=True)
+          with tempfile.TemporaryDirectory() as tmp:
+              path, snapshot = Path(tmp)/"cases.sqlite", Path(tmp)/"vectors.json"
+              assert ingest(path,records)["inserted"] == 24
+              start = time.monotonic()
+              assert build(path,snapshot,corpus=corpus,jurisdiction="unknown",model_dir=model,revision=revision) == 24
+              index = load(snapshot,encoder_revision=revision_key(revision))
+              assert index.width == 384 and len(index.rows) == 24
+              print("Persisted real vectors:",len(index.rows),"dimensions:",index.width,"snapshot bytes:",snapshot.stat().st_size,"build seconds:",round(time.monotonic()-start,2),flush=True)
+              query = "international union electrical radio machine workers"
+              lexical = search(path,query,corpus=corpus,jurisdiction="unknown",limit=12)
+              hits = retrieve(path,snapshot,query,corpus=corpus,jurisdiction="unknown",model_dir=model,revision=revision)
+              assert len(hits) == 12
+              assert all(h["retrieval_mode"] == "independent_hybrid" and h["encoder_revision"] == revision_key(revision) for h in hits)
+              originals = {r["case_id"]:r for r in records}
+              assert all(h["text_sha256"] == originals[h["case_id"]]["text_sha256"] for h in hits)
+              added = [h["case_id"] for h in hits if h["case_id"] not in {r["case_id"] for r in lexical}]
+              assert added and all("granite_index" in h["retrieval_ranks"] for h in hits if h["case_id"] in added)
+              print("BM25 results:",len(lexical),"fused results:",len(hits),"independent candidates:",added,flush=True)
+              target = "f2d_474/html/0003-01.html"
+              print("Known-item fused rank:",next((i for i,h in enumerate(hits,1) if h["case_id"]==target),None),flush=True)
+              # Adding a new source must invalidate the old snapshot.
+              ingest(path,[dict(records[0],case_id="synthetic-staleness-probe")])
+              try:
+                  retrieve(path,snapshot,query,corpus=corpus,jurisdiction="unknown",model_dir=model,revision=revision)
+              except ValueError as e:
+                  assert "stale" in str(e)
+              else:
+                  raise AssertionError("Stale snapshot accepted")
+              print("Independent real-model retrieval, persisted source integrity and stale snapshot rejection passed. Not a legal relevance benchmark.",flush=True)
+          PY
