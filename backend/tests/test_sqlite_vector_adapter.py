@@ -4,13 +4,35 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 os.environ.setdefault("DEBUG", "true")
 
-from app.services.vectordb import SQLiteDB, VectorDBBase
+from app.services import vectordb
+from app.services.vectordb import SQLiteDB, VectorDBBase, VectorStoreCorruptError
 
 
 class SQLiteAdapterTests(unittest.IsolatedAsyncioTestCase):
+    def test_existing_legacy_store_requires_migration(self):
+        with tempfile.TemporaryDirectory() as root:
+            legacy = Path(root) / "chroma"
+            legacy.mkdir()
+            source = legacy / "chroma.sqlite3"
+            source.write_bytes(b"legacy sentinel")
+            target = Path(root) / "vectors.sqlite3"
+            with (
+                patch.object(vectordb, "_db_instance", None),
+                patch.object(vectordb.settings, "vector_db", "sqlite"),
+                patch.object(vectordb.settings, "chroma_persist_dir", str(legacy)),
+                patch.object(vectordb.settings, "sqlite_vector_path", str(target)),
+            ):
+                with self.assertRaisesRegex(VectorStoreCorruptError, "offline migration"):
+                    vectordb.get_vector_db()
+                self.assertFalse(target.exists())
+                self.assertEqual(source.read_bytes(), b"legacy sentinel")
+                SQLiteDB(str(target))
+                self.assertIsInstance(vectordb.get_vector_db(), SQLiteDB)
+
     async def test_research_interface(self):
         with tempfile.TemporaryDirectory() as root:
             path = str(Path(root) / "vectors.sqlite3")
