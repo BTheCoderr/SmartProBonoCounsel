@@ -12,12 +12,13 @@ interface DeepResearchSourcesProps {
 export function treatmentLabel(t: DeepResearchTreatment | undefined): { text: string; tone: 'ok' | 'warn' | 'muted' } | null {
   if (!t) return null;
   if (t.status === 'unavailable') return { text: 'Treatment not checked (no CourtListener token)', tone: 'muted' };
+  if (t.status === 'undetermined') return { text: 'Treatment undetermined — insufficient citation context', tone: 'muted' };
   if (t.status !== 'checked') return { text: 'Treatment check failed', tone: 'muted' };
   if (t.warning_level && t.warning_level !== 'none') {
     const n = (t.negative || 0) + (t.caution || 0);
     return { text: `Treatment language found in ${n} citing opinion${n === 1 ? '' : 's'} — read before relying`, tone: 'warn' };
   }
-  if (t.is_good_law === true) return { text: 'No negative treatment language found', tone: 'ok' };
+  if (t.no_negative_language_found || t.is_good_law === true) return { text: 'No negative language found in scanned passages — not a validity determination', tone: 'muted' };
   return { text: 'Treatment undetermined', tone: 'muted' };
 }
 
@@ -80,6 +81,17 @@ export function DeepResearchSources({ sources, styles }: DeepResearchSourcesProp
                     </span>
                   )}
                 </div>
+                {src.treatment?.method && <details className={styles.muted}>
+                  <summary>Review citation scan evidence</summary>
+                  <div>Analyzed {src.treatment.citing_cases_analyzed ?? 0} retrieved citing opinions; reported citing count: {src.treatment.total_citing_cases ?? 'unknown'}.</div>
+                  {src.treatment.notes?.map((note, i) => <p key={i}>{note}</p>)}
+                  {src.treatment.flagged_passages?.map((p, i) => <div key={`${p.id}-${i}`}>
+                    <strong>{p.case_name}</strong> · {p.treatment} language
+                    <div>{p.citation.join(', ')} · {p.court} · {p.date_filed}</div>
+                    <blockquote className={styles.sourceQuote}>{p.snippet}</blockquote>
+                    {safeHttpUrl(p.url) && <a href={safeHttpUrl(p.url)!} target="_blank" rel="noopener noreferrer">Read citing opinion</a>}
+                  </div>)}
+                </details>}
               </div>
             </li>
           );
