@@ -137,3 +137,25 @@ def test_signup_browser_cookie_is_signed_and_reused():
     assert other_token != token
     tampered = token[:-1] + ("0" if token[-1] != "0" else "1")
     assert hosted_quota.signup_browser_identity(tampered, secret)[0] != identity
+
+
+def test_allowance_reads_are_scoped_and_non_consuming(monkeypatch):
+    from datetime import UTC, datetime
+
+    now = datetime(2026, 12, 12, 12, tzinfo=UTC)
+    client = Mock()
+    client.get.return_value = "3"
+    monkeypatch.setattr(hosted_quota, "require_redis", lambda: client)
+    assert hosted_quota.read_account_allowance("research", "alice", 15, now) == {
+        "limit": 15, "used": 3, "remaining": 12
+    }
+    alice_key = client.get.call_args.args[0]
+    hosted_quota.read_account_allowance("research", "bob", 15, now)
+    assert client.get.call_args.args[0] != alice_key
+    assert "alice" not in alice_key
+    assert "2026-12-12" in alice_key
+    client.eval.assert_not_called()
+    assert hosted_quota.read_account_allowance("research", "alice", 0, now) == {
+        "limit": None, "used": None, "remaining": None
+    }
+    assert client.get.call_count == 2

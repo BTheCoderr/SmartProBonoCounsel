@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Query
+import asyncio
+from datetime import UTC, datetime, timedelta
+
+from fastapi import APIRouter, Depends, Query
+
+from app.config import settings
 
 from app.services import usage as usage_service
-from app.services.auth import TokenData
+from app.services.auth import TokenData, get_current_user
+from app.services.hosted_quota import read_account_allowance
 from app.services.permissions import require_permission
 
 router = APIRouter(tags=["usage"])
@@ -20,6 +26,29 @@ async def my_usage(
     purpose, with today's spend on the instance's own keys against the
     daily quota (when one is set)."""
     return await usage_service.summary(days, user_id=current_user.user_id)
+
+
+@router.get("/usage/allowances")
+async def my_allowances(current_user: TokenData = Depends(get_current_user)) -> dict:
+    """Only the caller's configured admission allowances; never provider credentials."""
+    now = datetime.now(UTC)
+    reset = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+    daily = {}
+    for scope, limit in (
+        ("workspace", settings.hosted_account_daily_request_limit),
+        ("research", settings.hosted_daily_research_limit),
+        ("upload", settings.hosted_daily_upload_limit),
+    ):
+        daily[scope] = await asyncio.to_thread(
+            read_account_allowance, scope, current_user.user_id, limit, now
+        )
+    return {
+        "resets_at": reset.isoformat(),
+        "daily": daily,
+        "max_file_bytes": settings.hosted_max_file_bytes or None,
+        "original_storage_limit_bytes": settings.hosted_account_storage_bytes or None,
+        "active_background_jobs_limit": settings.hosted_account_active_jobs or None,
+    }
 
 
 @router.get("/admin/usage")

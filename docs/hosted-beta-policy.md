@@ -38,3 +38,6 @@ and cross-account checks have passed. Keep server-paid keys disabled; user
 keys do not bypass infrastructure limits. Anonymous demo cookies and provider
 call budgets are separate, not implemented by these settings. Never accept
 real client data until release and deployment security checks pass.
+
+Users can inspect their own remaining daily allowances in Settings → Usage.
+The allowance read endpoint does not spend a workspace admission.

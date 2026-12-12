@@ -52,6 +52,29 @@ return 0
 """
 
 
+def _counter_keys(scope: str, subject: str, now: datetime) -> tuple[str, str]:
+    prefix = f"hosted-quota:{{{scope}:{now.date().isoformat()}}}"
+    account = sha256(subject.encode()).hexdigest()
+    return f"{prefix}:account:{account}", f"{prefix}:global"
+
+
+def read_account_allowance(scope: str, subject: str, limit: int, now: datetime) -> dict:
+    """Report the caller's allowance without consuming it or exposing global counters."""
+    if not limit:
+        return {"limit": None, "used": None, "remaining": None}
+    client = require_redis()
+    if client is None:
+        raise ServiceUnavailableError("Usage limits are temporarily unavailable. Try again later.")
+    account_key, _ = _counter_keys(scope, subject, now)
+    try:
+        used = int(client.get(account_key) or 0)
+    except (RedisError, ConnectionError, OSError, ValueError) as exc:
+        raise ServiceUnavailableError(
+            "Usage limits are temporarily unavailable. Try again later."
+        ) from exc
+    return {"limit": limit, "used": used, "remaining": max(0, limit - used)}
+
+
 def consume_daily_quota(scope: str, subject: str, account_limit: int, global_limit: int) -> None:
     """Admit an attempt or raise 429/503. No process-local fallback."""
     if not account_limit and not global_limit:
@@ -59,8 +82,7 @@ def consume_daily_quota(scope: str, subject: str, account_limit: int, global_lim
     now = datetime.now(UTC)
     tomorrow = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
     retry_after = max(1, int((tomorrow - now).total_seconds()) + 1)
-    prefix = f"hosted-quota:{{{scope}:{now.date().isoformat()}}}"
-    account = sha256(subject.encode()).hexdigest()
+    account_key, global_key = _counter_keys(scope, subject, now)
     client = require_redis()
     if client is None:
         raise ServiceUnavailableError("Usage limits are temporarily unavailable. Try again later.")
@@ -68,8 +90,8 @@ def consume_daily_quota(scope: str, subject: str, account_limit: int, global_lim
         result = client.eval(
             _ADMIT,
             2,
-            f"{prefix}:account:{account}",
-            f"{prefix}:global",
+            account_key,
+            global_key,
             account_limit,
             global_limit,
             retry_after + 60,

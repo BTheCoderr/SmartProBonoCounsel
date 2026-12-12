@@ -774,6 +774,7 @@ async def get_current_user(
         not (relative_path == "/auth" or relative_path.startswith("/auth/"))
         and not (relative_path == "/jobs" or relative_path.startswith("/jobs/"))
         and request.method != "DELETE"
+        and not (request.method == "GET" and relative_path == "/usage/allowances")
     ):
         account_limit = settings.hosted_account_daily_request_limit
         global_limit = settings.hosted_global_daily_request_limit
