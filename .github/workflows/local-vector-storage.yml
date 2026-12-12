@@ -82,3 +82,44 @@ jobs:
         with:
           name: chroma-free-candidate-lock
           path: /tmp/vector-candidate/requirements.lock
+  candidate-regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    needs: [dependency-candidate]
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: chroma-free-candidate-lock
+          path: /tmp/vector-regression
+      - name: Install audited candidate and existing test tools
+        run: |
+          pip install --require-hashes -r /tmp/vector-regression/requirements.lock
+          pip install -r backend/requirements-dev.txt
+          python -c 'import importlib.util; assert importlib.util.find_spec("orjson") is None; assert importlib.util.find_spec("chromadb") is None'
+          python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"
+      - name: Run full backend regression against candidate
+        working-directory: backend
+        env:
+          DEBUG: "true"
+          VECTOR_DB: sqlite
+          REDIS_URL: redis://localhost:6379/0
+          SECRET_KEY: test-secret-key-for-ci-only-not-production
+          ENCRYPTION_SALT: test-salt-for-ci-only
+          OPENAI_API_KEY: sk-test-ci-dummy-key-not-real
+        run: |
+          export SQLITE_VECTOR_PATH="$RUNNER_TEMP/candidate-vectors.sqlite3"
+          python -m pytest tests/ -v --cov=app --cov-branch --cov-report=term-missing --cov-fail-under=50
