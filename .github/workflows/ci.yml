@@ -946,9 +946,44 @@ jobs:
           test "$(docker exec counsel-ci-app printenv SOURCE_COMMIT)" = "$EXPECTED_SOURCE"
           docker exec counsel-ci-db psql -U test -d casecite_test -Atc 'SELECT version_num FROM alembic_version' | grep -E '.+'
           docker exec counsel-ci-app sh -ec 'test -s /app/LICENSE; test -s /app/NOTICE.md; for dir in frontend word-addin; do test -n "$(find /app/third-party-licenses/$dir -type f -print -quit)"; done'
+          docker exec -i -u appuser counsel-ci-app python - <<'PY'
+          import asyncio
+          from app.services.vectordb import SQLiteDB, get_vector_db
+
+          async def main():
+              db = get_vector_db()
+              assert isinstance(db, SQLiteDB)
+              await db.add_documents([{
+                  "id": "ci-persistence-chunk", "document_id": "ci-persistence-doc",
+                  "user_id": "ci-owner", "text": "Synthetic persistence evidence",
+                  "embedding": [1.0, 0.0],
+              }])
+              assert await db.has_document("ci-persistence-doc")
+
+          asyncio.run(main())
+          PY
           docker restart counsel-ci-app
           wait_healthy
           docker exec counsel-ci-app curl -fsS http://localhost/health
+          docker exec -i -u appuser counsel-ci-app python - <<'PY'
+          import asyncio
+          from app.services.vectordb import SQLiteDB, get_vector_db
+
+          async def main():
+              db = get_vector_db()
+              assert isinstance(db, SQLiteDB)
+              owner = {"user_id": "ci-owner"}
+              outsider = {"user_id": "ci-outsider"}
+              assert await db.has_document("ci-persistence-doc")
+              assert [hit["id"] for hit in await db.search([1.0, 0.0], filter=owner)] == ["ci-persistence-chunk"]
+              assert await db.search([1.0, 0.0], filter=outsider) == []
+              assert [hit["id"] for hit in await db.keyword_search("persistence", 10, owner)] == ["ci-persistence-chunk"]
+              assert await db.keyword_search("persistence", 10, outsider) == []
+              assert await db.delete_by_document("ci-persistence-doc")
+              assert not await db.has_document("ci-persistence-doc")
+
+          asyncio.run(main())
+          PY
 
       # Trivy on hosted runners cannot read images from the container store
       # (containerd socket permission denied) — scan an exported tarball instead.
