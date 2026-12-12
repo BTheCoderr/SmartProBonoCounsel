@@ -328,3 +328,10 @@ class SQLiteVectorIndex:
                 "SELECT dimensions FROM collections WHERE name=?", (collection,)
             ).fetchone()
             return int(row[0]) if row is not None else None
+
+    def document_count(self, collection: str) -> int:
+        with closing(self._connect()) as db:
+            return int(db.execute(
+                "SELECT count(DISTINCT document_id) FROM chunks WHERE collection=?",
+                (collection,),
+            ).fetchone()[0])
