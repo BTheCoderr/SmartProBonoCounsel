@@ -90,27 +90,7 @@ jobs:
       - name: Run pip-audit
         run: |
           cd backend
-          # ChromaDB *server* advisories, not exploitable here: the app only ever
-          # constructs chromadb.PersistentClient (services/vectordb.py) and never
-          # runs the Chroma HTTP server, so its auth/RBAC/endpoint layers are
-          # not reachable. No fixed release exists (1.5.9 is latest); drop each
-          # ignore once one ships.
-          #   PYSEC-2026-311   pre-auth code injection in the server API
-          #   PYSEC-2026-3813  (CVE-2026-45830) cross-tenant read/write via the server API
-          #   PYSEC-2026-3815  (CVE-2026-45831) SimpleRBACAuthorizationProvider ignores tenant scope
-          #   PYSEC-2026-3814  (CVE-2026-45833) code injection via /api/v2/.../collections/{id}
-          # pip-audit reports these under the PYSEC ids, so both spellings are
-          # listed. The audit runs against requirements.lock — the exact,
-          # hash-pinned set the Docker image installs — not the looser
-          # requirements.txt.
-          pip-audit -r requirements.lock --require-hashes --disable-pip \
-            --ignore-vuln PYSEC-2026-311 \
-            --ignore-vuln PYSEC-2026-3813 \
-            --ignore-vuln PYSEC-2026-3814 \
-            --ignore-vuln PYSEC-2026-3815 \
-            --ignore-vuln CVE-2026-45830 \
-            --ignore-vuln CVE-2026-45831 \
-            --ignore-vuln CVE-2026-45833
+          pip-audit -r requirements.lock --require-hashes --disable-pip
 
       - name: Upload security reports
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
@@ -655,7 +635,7 @@ jobs:
       EMBEDDING_MODEL: hash-768
       EMBEDDING_DIMENSIONS: "768"
       UPLOAD_DIR: ${{ github.workspace }}/.journeys/data/uploads
-      CHROMA_PERSIST_DIR: ${{ github.workspace }}/.journeys/data/chroma
+      SQLITE_VECTOR_PATH: ${{ github.workspace }}/.journeys/data/vectors.sqlite3
       DATABASE_URL: sqlite+aiosqlite:///${{ github.workspace }}/.journeys/data/casecite.db
       CORS_ORIGINS: http://localhost:3000
       JOURNEYS: "1"
@@ -689,7 +669,7 @@ jobs:
         run: |
           cd backend && pip install -r requirements.lock && cd ..
           cd frontend && npm ci && npx playwright install --with-deps chromium && cd ..
-          mkdir -p "$UPLOAD_DIR" "$CHROMA_PERSIST_DIR"
+          mkdir -p "$UPLOAD_DIR" "$(dirname "$SQLITE_VECTOR_PATH")"
 
       - name: Start the mock provider and the backend
         run: |
@@ -756,7 +736,7 @@ jobs:
       # The data directory the app writes (uploads, audit logs, key stores,
       # sessions) is UPLOAD_DIR's parent; the scripts archive and restore it.
       UPLOAD_DIR: ${{ github.workspace }}/.drill/data/uploads
-      CHROMA_PERSIST_DIR: ${{ github.workspace }}/.drill/data/chroma
+      SQLITE_VECTOR_PATH: ${{ github.workspace }}/.drill/data/vectors.sqlite3
       # backup_database.sh / restore_database.sh in direct mode
       BACKUP_MODE: direct
       BACKUP_ALLOW_UNENCRYPTED: "true"
