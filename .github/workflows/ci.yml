@@ -125,6 +125,25 @@ jobs:
         run: |
           pip install $(grep -E '^(ruff|mypy)==' backend/requirements-dev.txt)
 
+      - name: Validate production setup and iMac Compose configuration
+        run: |
+          python3 -m unittest discover -s scripts -p test_production_setup.py
+          bash -n scripts/prepare_imac_beta.sh
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          python3 scripts/setup_production.py --create-env --domain counsel.example.com --disk-encrypted --env-file "$tmp/test.env"
+          python3 scripts/setup_production.py --validate --env-file "$tmp/test.env"
+          docker compose --env-file "$tmp/test.env" -p smartprobonocounsel -f docker-compose.prod.yml -f docker-compose.imac.yml config --format json | python3 -c '
+          import json, sys
+          s = json.load(sys.stdin)["services"]
+          p = s["caddy"]["ports"]
+          assert len(p) == 1 and p[0]["host_ip"] == "127.0.0.1" and str(p[0]["published"]) == "8080" and p[0]["target"] == 80
+          assert all(not v.get("ports") for k,v in s.items() if k != "caddy")
+          assert s["backend"]["image"] == s["frontend-build"]["image"] == "smartprobonocounsel:local"
+          assert s["postgres"]["environment"]["APP_DB_USER"] != s["postgres"]["environment"]["POSTGRES_USER"]
+          print("iMac Compose configuration verified")
+          '
+
       - name: Run Ruff (Linter)
         run: |
           ruff check backend/app scripts --output-format=github
