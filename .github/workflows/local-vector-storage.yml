@@ -1,0 +1,23 @@
+name: Local vector storage verification
+on:
+  push:
+    branches: [fix/local-vector-storage]
+  pull_request:
+    branches: [integration/groq-courtlistener]
+permissions:
+  contents: read
+jobs:
+  sqlite-storage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.11"
+      - name: Verify no external packages are required
+        env:
+          PYTHONPATH: backend
+        run: |
+          python -c 'import importlib.util; assert importlib.util.find_spec("orjson") is None; assert importlib.util.find_spec("chromadb") is None'
+          python backend/tests/test_sqlite_vector_index.py -v
