@@ -96,5 +96,42 @@ class SQLiteVectorIndexTests(unittest.TestCase):
         self.assertEqual(self.store.count("model-b"), 1)
 
 
+    def test_keyword_matches_are_collection_and_tenant_scoped(self):
+        self.store.add("model-b", [chunk("other", "alice", "doc-other", [1, 0])])
+        hits = self.store.keyword_search("model-a", "legal passage", {"user_id": "alice"})
+        self.assertEqual([hit["id"] for hit in hits], ["a"])
+        with self.assertRaises(ValueError):
+            self.store.keyword_search("model-a", "legal", None)
+        self.store.delete_ids("model-a", ["a"])
+        self.assertEqual(
+            self.store.keyword_search("model-a", "legal", {"user_id": "alice"}), []
+        )
+        self.assertEqual(
+            self.store.keyword_search("model-b", "legal", {"user_id": "alice"})[0]["id"],
+            "other",
+        )
+
+    def test_revocation_and_deletion_apply_to_all_models(self):
+        self.store.add("model-b", [chunk("shared", "bob", "doc-shared", [1, 0], "matter-1")])
+        self.store.retag_everywhere("doc-shared", owner="alice", matter="")
+        for name in ("model-a", "model-b"):
+            self.assertEqual(
+                self.store.keyword_search(name, "legal", {"matter_id": "matter-1"}), []
+            )
+            self.assertEqual(
+                self.store.document_chunks(name, "doc-shared", {"user_id": "bob"}), []
+            )
+            self.assertTrue(self.store.document_chunks(name, "doc-shared", {"user_id": "alice"}))
+        self.store.delete_document_everywhere("doc-shared")
+        for name in ("model-a", "model-b"):
+            self.assertFalse(self.store.has_document(name, "doc-shared"))
+            self.assertNotIn("shared", self.store.embeddings(name, ["shared"]))
+
+    def test_embeddings_and_dimensions(self):
+        self.assertEqual(self.store.dimensions("model-a"), 2)
+        self.assertIsNone(self.store.dimensions("missing"))
+        self.assertEqual(self.store.embeddings("model-a", ["a", "missing"]), {"a": [1, 0]})
+
+
 if __name__ == "__main__":
     unittest.main()
