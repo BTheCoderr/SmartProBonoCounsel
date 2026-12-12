@@ -34,3 +34,19 @@ These are historical CI executions, not a certification of every subsequent comm
 Default historical research is disabled without an operator-selected archive. Use absolute local paths, review the structured Rhode Island corpus before assigning a reviewed corpus name, and do not include client documents in the public archive. Optional local models require separately installed compatible dependencies and reviewed model files. The independent Granite index embeds only opinion prefixes, is limited to 1,000 scoped opinions and 32 MiB of source text, and rejects stale snapshots. BM25 remains the default absent configured models or snapshots.
 
 USPTO API onboarding, a complete reviewed historical corpus and production deployment are not included in the verified scope.
+
+
+## Release candidate engineering evidence — 2026-12-12
+
+Tested source: `25835a2924a65f763fad3997c2cd50c592523a43`.
+
+- [Main CI](https://github.com/BTheCoderr/SmartProBonoCounsel/actions/runs/48994700523): all 11 jobs passed, including production setup and iMac Compose configuration validation.
+- [Vector verification](https://github.com/BTheCoderr/SmartProBonoCounsel/actions/runs/48994700493): all four jobs passed.
+- [Workflow security](https://github.com/BTheCoderr/SmartProBonoCounsel/actions/runs/48994700495): passed.
+- [Backend logs](https://github.com/BTheCoderr/SmartProBonoCounsel/actions/runs/48994700523/job/150697457219): 2467 passed, 18 skipped, 9 subtests passed; 74.34% coverage against 74% gate.
+- [Docker logs](https://github.com/BTheCoderr/SmartProBonoCounsel/actions/runs/48994700523/job/150699505433): startup/restart, persistence and blocking vulnerability policy passed.
+- [SBOM](https://github.com/BTheCoderr/SmartProBonoCounsel/actions/runs/48994700523/artifacts/16626025418): generated; distribution license review remains open.
+
+These results apply to the tested commit, not subsequent changes. Configuration validation is not physical host acceptance. No release authorization, publication or deployment is implied.
+
+Remaining gates: complete distributed license and asset provenance review; verify physical host storage/network isolation and administrator bootstrap; authenticated real-provider research acceptance; review skipped tests and obtain maintainer approval. Do not bundle unreviewed datasets or model weights.
