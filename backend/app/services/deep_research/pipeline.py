@@ -84,6 +84,7 @@ class RunConfig:
     followup_depth: int = 1
     case_law_available: bool = True
     citation_check_available: bool = True
+    forum_id: str | None = None
 
 
 @dataclass
@@ -288,6 +289,7 @@ class ResearchRunner:
         return added
 
     async def _case_law_tool(self, step_id: str, query: str) -> int:
+        from app.services.legal_sources.authority import authority_metadata
         hits = await search_case_law(query)
         added = 0
         for h in hits:
@@ -303,6 +305,7 @@ class ResearchRunner:
                 citation=h.get("citation"),
                 url=h.get("url"),
                 court=h.get("court"),
+                authority_metadata=authority_metadata(h.get("court_id"), forum_id=self.config.forum_id),
                 date_filed=h.get("date_filed"),
                 score=float(h["score"]) if h.get("score") is not None else None,
             )
