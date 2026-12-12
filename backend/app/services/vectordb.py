@@ -8,8 +8,14 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
-import chromadb
-from chromadb.config import Settings as ChromaSettings
+try:
+    import chromadb
+    from chromadb.config import Settings as ChromaSettings
+except ModuleNotFoundError as exc:
+    if exc.name != "chromadb":
+        raise
+    chromadb = None  # type: ignore[assignment]
+    ChromaSettings = None  # type: ignore[assignment]
 
 try:
     from pinecone.exceptions import PineconeException
@@ -22,6 +28,7 @@ except (ImportError, ModuleNotFoundError, AttributeError):
 from app.config import settings
 from app.services.embeddings import DEFAULT_COLLECTION
 from app.services.lexical_index import LexicalIndex, UnsupportedFilter, open_lexical_index
+from app.services.sqlite_vector_index import SQLiteVectorIndex
 
 logger = logging.getLogger(__name__)
 
@@ -261,6 +268,8 @@ class ChromaDB(VectorDBBase):
 
         The keyword index opens at ``lexical_path`` (default: beside the store).
         """
+        if chromadb is None:
+            raise RuntimeError("ChromaDB is not installed; use the SQLite backend or migrate offline")
         chroma_path = path or settings.chroma_persist_dir
         store_was_reset = False
         # Ensure the directory exists and is writable
@@ -608,6 +617,118 @@ class ChromaDB(VectorDBBase):
         }
 
 
+class SQLiteDB(VectorDBBase):
+    """Local exact retrieval; keyword and vector updates share a transaction."""
+
+    supports_collection_switch = True
+
+    def __init__(self, path: str | None = None):
+        self.index = SQLiteVectorIndex(path or settings.sqlite_vector_path)
+        self.collection_name = DEFAULT_COLLECTION
+
+    def use_collection(self, name: str) -> None:
+        if not isinstance(name, str) or not name:
+            raise ValueError("Collection name required")
+        self.collection_name = name
+
+    async def add_documents(self, documents: list[dict[str, Any]]) -> list[str]:
+        chunks = []
+        for doc in documents:
+            meta = {
+                "source": doc.get("source", "unknown"),
+                "document_id": doc.get("document_id", ""),
+                "chunk_index": doc.get("chunk_index", 0),
+                "filename": doc.get("filename", ""),
+                "doc_type": doc.get("doc_type", ""),
+                "created_at": doc.get("created_at", ""),
+                "folder_path": doc.get("folder_path", ""),
+                "user_id": doc.get("user_id", ""),
+            }
+            if doc.get("matter_id"):
+                meta["matter_id"] = doc["matter_id"]
+            meta.update(_structure_metadata(doc))
+            chunks.append(
+                {
+                    "id": doc.get("id", str(uuid.uuid4())),
+                    "text": doc.get("text", ""),
+                    "metadata": meta,
+                    "embedding": doc["embedding"],
+                }
+            )
+        return self.index.add(self.collection_name, chunks)
+
+    async def search(
+        self, query_embedding: list[float], top_k: int = 10, filter: dict | None = None
+    ) -> list[dict[str, Any]]:
+        if not _has_tenant_scope(filter):
+            raise ValueError("a user_id or matter_id filter is required for search")
+        return self.index.search(self.collection_name, query_embedding, filter or {}, top_k)
+
+    async def keyword_search(
+        self, query: str, top_k: int, filter: dict | None, phrases: list[str] | None = None
+    ) -> list[dict[str, Any]] | None:
+        if not _has_tenant_scope(filter):
+            raise ValueError("a user_id or matter_id filter is required for keyword search")
+        try:
+            return self.index.keyword_search(self.collection_name, query, filter, top_k, phrases)
+        except UnsupportedFilter:
+            return None
+
+    async def get_embeddings(self, ids: list[str]) -> dict[str, list[float]]:
+        return self.index.embeddings(self.collection_name, ids)
+
+    async def has_document(self, document_id: str) -> bool:
+        return self.index.has_document(self.collection_name, document_id)
+
+    async def get_document_chunks(
+        self, document_id: str, scope: dict, limit: int = 20
+    ) -> list[dict[str, Any]]:
+        return self.index.document_chunks(self.collection_name, document_id, scope, limit)
+
+    async def delete(self, ids: list[str]) -> bool:
+        try:
+            self.index.delete_ids(self.collection_name, ids)
+            return True
+        except sqlite3.Error:
+            logger.exception("SQLite chunk deletion failed")
+            return False
+
+    async def delete_by_document(self, document_id: str) -> bool:
+        try:
+            self.index.delete_document_everywhere(document_id)
+            return True
+        except sqlite3.Error:
+            logger.exception("SQLite document deletion failed")
+            return False
+
+    async def update_document_matter(self, document_id: str, matter_id: str | None) -> bool:
+        try:
+            self.index.retag_everywhere(document_id, matter=matter_id or "")
+            return True
+        except (sqlite3.Error, ValueError):
+            logger.exception("SQLite matter update failed")
+            return False
+
+    async def update_document_owner(self, document_id: str, user_id: str) -> bool:
+        try:
+            self.index.retag_everywhere(document_id, owner=user_id)
+            return True
+        except (sqlite3.Error, ValueError):
+            logger.exception("SQLite owner update failed")
+            return False
+
+    async def get_stats(self) -> dict[str, Any]:
+        count = self.index.count(self.collection_name)
+        return {
+            "total_chunks": count,
+            "total_documents": count,
+            "total_vectors": count,
+            "stored_embedding_dimensions": self.index.dimensions(self.collection_name),
+            "collection_name": self.collection_name,
+            "db_type": "sqlite",
+        }
+
+
 # Pinecone caps metadata at 40 KB per vector. Chunk text lives in metadata (it
 # is the only copy Pinecone holds), so it is stored in full up to a bound that
 # leaves room for the other fields; a 512-token chunk is ~2-3 KB.
@@ -894,8 +1015,12 @@ def get_vector_db() -> VectorDBBase | None:
         try:
             if settings.vector_db == "pinecone":
                 _db_instance = PineconeDB()
-            else:
+            elif settings.vector_db == "sqlite":
+                _db_instance = SQLiteDB()
+            elif settings.vector_db == "chroma":
                 _db_instance = ChromaDB()
+            else:
+                raise ValueError("Unknown vector database backend")
         except (ValueError, KeyError, RuntimeError, OSError) as e:
             logger.error(
                 f"Vector DB initialization failed: {e}. "
