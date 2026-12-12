@@ -5,7 +5,7 @@ import os
 import secrets
 from typing import Any
 
-from pydantic import field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 logger = logging.getLogger(__name__)
@@ -107,6 +107,13 @@ class Settings(BaseSettings):
     # tokens per user per UTC day (0 = unlimited). Every call is metered either
     # way (GET /api/v1/usage/me, GET /api/v1/admin/usage).
     server_key_daily_token_quota: int = 0
+
+    # Hosted admission controls, shared across workers via Redis. Zero disables
+    # a limit for self-hosted instances. Quotas count accepted API attempts,
+    # not tokens, and roll over at midnight UTC.
+    hosted_account_daily_request_limit: int = Field(default=0, ge=0)
+    hosted_global_daily_request_limit: int = Field(default=0, ge=0)
+    hosted_daily_signup_limit: int = Field(default=0, ge=0)
 
     # Distributed tracing (OpenTelemetry). Set the collector's OTLP/HTTP base
     # URL (e.g. http://otel-collector:4318) and every request, its database

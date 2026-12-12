@@ -8,6 +8,7 @@ Supports:
 - Password reset tokens
 """
 
+import asyncio
 import json
 import logging
 import time
@@ -765,6 +766,26 @@ async def get_current_user(
             "mfa_enrollment_required",
             "Multi-factor authentication is required. Set up an authenticator app to continue.",
         )
+
+    # Keep account recovery and security controls accessible even after the
+    # workspace allowance is spent. Count only authenticated workspace API
+    # admissions, once per request, regardless of browser, IP or API key.
+    if not (relative_path == "/auth" or relative_path.startswith("/auth/")):
+        account_limit = settings.hosted_account_daily_request_limit
+        global_limit = settings.hosted_global_daily_request_limit
+        if (account_limit or global_limit) and not getattr(
+            request.state, "hosted_quota_checked", False
+        ):
+            from app.services.hosted_quota import consume_daily_quota
+
+            await asyncio.to_thread(
+                consume_daily_quota,
+                "workspace",
+                token_data.user_id,
+                account_limit,
+                global_limit,
+            )
+            request.state.hosted_quota_checked = True
 
     return token_data
 

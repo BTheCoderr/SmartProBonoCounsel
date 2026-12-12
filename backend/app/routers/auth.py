@@ -371,6 +371,15 @@ async def register(
 
         initial_roles = ["admin"] if user_count == 0 else ["attorney"]
 
+        # The operator's first-account bootstrap is exempt. Subsequent signup
+        # admissions are capped across IPs and workers before password hashing.
+        if user_count and settings.hosted_daily_signup_limit:
+            from app.services.hosted_quota import consume_daily_quota
+
+            await asyncio.to_thread(
+                consume_daily_quota, "signup", "", 0, settings.hosted_daily_signup_limit
+            )
+
         # PBKDF2 (600k iterations) is CPU-bound — run it off the event loop.
         password_hash = await asyncio.to_thread(hash_password, body.password)
 

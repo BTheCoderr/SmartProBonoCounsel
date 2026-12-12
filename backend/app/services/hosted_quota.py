@@ -1,0 +1,67 @@
+"""Atomic Redis-backed hosted admission quotas (no browser fingerprinting)."""
+
+from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+
+from app.exceptions import RateLimitedError, ServiceUnavailableError
+from app.redis_utils import RedisError, require_redis
+
+# Both counters are checked and incremented in one Redis operation. Rejected
+# admissions never increment either counter. Keys share a Redis hash slot.
+_ADMIT = """
+local account_limit = tonumber(ARGV[1])
+local global_limit = tonumber(ARGV[2])
+local ttl = tonumber(ARGV[3])
+local account_used = tonumber(redis.call('GET', KEYS[1]) or '0')
+local global_used = tonumber(redis.call('GET', KEYS[2]) or '0')
+if account_limit > 0 and account_used >= account_limit then return 1 end
+if global_limit > 0 and global_used >= global_limit then return 2 end
+if account_limit > 0 then
+    redis.call('INCR', KEYS[1])
+    redis.call('EXPIRE', KEYS[1], ttl)
+end
+if global_limit > 0 then
+    redis.call('INCR', KEYS[2])
+    redis.call('EXPIRE', KEYS[2], ttl)
+end
+return 0
+"""
+
+
+def consume_daily_quota(
+    scope: str, subject: str, account_limit: int, global_limit: int
+) -> None:
+    """Admit an attempt or raise 429/503. No process-local fallback."""
+    if not account_limit and not global_limit:
+        return
+    now = datetime.now(UTC)
+    tomorrow = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+    retry_after = max(1, int((tomorrow - now).total_seconds()) + 1)
+    prefix = f"hosted-quota:{{{scope}:{now.date().isoformat()}}}"
+    account = sha256(subject.encode()).hexdigest()
+    client = require_redis()
+    if client is None:
+        raise ServiceUnavailableError("Usage limits are temporarily unavailable. Try again later.")
+    try:
+        result = client.eval(
+            _ADMIT, 2, f"{prefix}:account:{account}", f"{prefix}:global",
+            account_limit, global_limit, retry_after + 60,
+        )
+    except (RedisError, ConnectionError, OSError) as exc:
+        raise ServiceUnavailableError(
+            "Usage limits are temporarily unavailable. Try again later."
+        ) from exc
+
+    if result == 0:
+        return
+    if result in (1, 2):
+        message = (
+            "Your daily workspace allowance has been reached."
+            if result == 1
+            else "This instance has reached its daily allowance."
+        )
+        raise RateLimitedError(
+            f"{message} Limits reset at midnight UTC.",
+            headers={"Retry-After": str(retry_after)},
+        )
+    raise ServiceUnavailableError("Usage limits are temporarily unavailable. Try again later.")

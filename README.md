@@ -217,6 +217,16 @@ Not required to boot, but the product does little without them:
 | `REQUIRE_ADMIN_MFA` | `false` | Require password accounts with the admin role to enrol TOTP MFA; does not cover custom delegated permissions. `REQUIRE_MFA=true` still requires everyone to enroll. |
 | `SESSION_ABSOLUTE_TIMEOUT_HOURS` / `SESSION_IDLE_TIMEOUT_MINUTES` | `8` / `120` | Session lifetime and idle timeout |
 | `ALLOW_REGISTRATION` | `false` | Allow self-service sign-up after the first account |
+| `HOSTED_ACCOUNT_DAILY_REQUEST_LIMIT` | `0` | Per-account authenticated non-auth API admissions per UTC day (0 disables) |
+| `HOSTED_GLOBAL_DAILY_REQUEST_LIMIT` | `0` | Instance-wide authenticated non-auth API admissions per UTC day (0 disables) |
+| `HOSTED_DAILY_SIGNUP_LIMIT` | `0` | Instance-wide signup admissions per UTC day, excluding first admin bootstrap (0 disables) |
+
+Hosted admission limits require Redis when enabled and reject requests if quota
+storage is unavailable. They are shared across workers and browsers, include
+BYOK traffic, and leave authentication/recovery routes available. These count
+request admissions, not provider calls, storage bytes or dollar spend. Configure
+provider-side budgets and do not share paid instance keys with public users
+until provider-call and storage budgets are independently verified.
 | `SENDGRID_API_KEY` | — | Enables password-reset emails (change-password works without it) |
 
 `.env.example` documents every setting.
