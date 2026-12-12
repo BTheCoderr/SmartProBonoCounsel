@@ -268,9 +268,9 @@ jobs:
           OPENAI_API_KEY: sk-test-ci-dummy-key-not-real
         run: |
           cd backend
-          # Coverage floor: 50% (measured 58.6% with branch coverage on
-          # 2026-10-04). Ratchet this number UP as coverage grows — never down.
-          python -m pytest tests/ -v --cov=app --cov-branch --cov-report=xml --cov-report=html --cov-report=term-missing --cov-fail-under=50
+          # Coverage floor: 74% (measured 74.17% with branch coverage on
+          # 2026-12-12). Ratchet this number UP as coverage grows — never down.
+          python -m pytest tests/ -v --cov=app --cov-branch --cov-report=xml --cov-report=html --cov-report=term-missing --cov-fail-under=74
 
       - name: Coverage summary
         if: always()
