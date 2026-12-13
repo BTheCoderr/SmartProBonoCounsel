@@ -87,6 +87,9 @@ class RateLimiter:
             # Expensive AI / extraction operations — stricter limits to prevent cost abuse
             "/api/v1/legal-docs": (20, 60),  # 20 per min (text extraction, PDF render)
             "/api/v1/strategy/brief": (5, 60),  # 5 per min
+            "/api/v1/settings/reindex": (2, 300),
+            "/api/v1/workflows/{id}/runs/{id}/resume": (5, 60),
+            "/api/v1/workflows/{id}/runs/{id}/steps/{id}/retry": (5, 60),
             "/api/v1/deep-research/plan": (5, 60),
             "/api/v1/deep-research/run": (5, 60),
             "/api/v1/contract-analysis/analyze": (5, 60),

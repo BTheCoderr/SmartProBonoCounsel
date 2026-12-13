@@ -22,6 +22,22 @@ class TestJudgeIntelRouter:
         response = client.delete("/api/v1/judge-intel/profile/123", headers=non_admin_headers)
         assert response.status_code == 403
 
+    def test_delete_profile_is_audited(self, client, admin_headers):
+        from app.services.audit import AuditEventType
+
+        with (
+            patch("app.routers.judge_intel.judge_intel.delete_judge_cache", new_callable=AsyncMock) as delete,
+            patch("app.routers.judge_intel.audit_service.log_event", new_callable=AsyncMock) as audit,
+        ):
+            response = client.delete("/api/v1/judge-intel/profile/123", headers=admin_headers)
+        assert response.status_code == 200, response.text
+        delete.assert_awaited_once_with(123)
+        assert any(
+            call.kwargs.get("event_type") == AuditEventType.DATA_DELETION
+            and call.kwargs.get("resource_id") == "123"
+            for call in audit.await_args_list
+        )
+
     def test_profile_not_built_is_404(self, client, auth_headers):
         with patch(
             "app.routers.judge_intel.judge_intel.get_judge_profile",

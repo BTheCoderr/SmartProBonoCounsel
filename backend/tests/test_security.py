@@ -647,6 +647,9 @@ class TestRateLimitBuckets:
 
         assert self._limiter()._get_limit(rate_limit_bucket(path)) == (5, 60)
 
+    def test_reindex_is_throttled(self):
+        assert self._limiter()._get_limit("/api/v1/settings/reindex") == (2, 300)
+
     def test_ids_are_collapsed(self):
         from app.middleware.security import rate_limit_bucket
 
