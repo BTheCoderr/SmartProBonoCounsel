@@ -154,6 +154,44 @@ class DatabaseRegistryStore:
                     logger.error(f"Document registry row {row.id} is unreadable: {e}")
             return out
 
+    def load_visible_documents(
+        self,
+        user_id: str,
+        matter_ids: set[str] | None = None,
+        *,
+        document_id: str | None = None,
+    ) -> list[Document]:
+        """Read only owner/member-matter candidates, not the global registry.
+
+        Matter IDs must come from the caller's server-validated membership
+        set. SQL predicates narrow rows before JSON deserialization. The
+        duplicated authorization columns must agree with the payload.
+        """
+        from sqlalchemy import or_
+
+        from app.models.registry import DocumentRegistryRow
+
+        if not user_id:
+            raise ValueError("An authenticated user is required")
+        with self._sessions() as db:
+            visibility = DocumentRegistryRow.user_id == user_id
+            if matter_ids:
+                visibility = or_(visibility, DocumentRegistryRow.matter_id.in_(matter_ids))
+            query = db.query(DocumentRegistryRow).filter(visibility)
+            if document_id is not None:
+                query = query.filter(DocumentRegistryRow.id == document_id)
+            result = []
+            for row in query:
+                doc = Document(**row.data)
+                if (
+                    doc.id != row.id
+                    or doc.user_id != row.user_id
+                    or (doc.matter_id or None) != (row.matter_id or None)
+                ):
+                    raise ValueError("Document registry authorization metadata mismatch")
+                result.append(doc)
+            return result
+
     def save_documents(
         self,
         documents: dict[str, Document],

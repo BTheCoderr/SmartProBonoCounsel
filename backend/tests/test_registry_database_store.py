@@ -199,3 +199,59 @@ def test_version_counter_row(sessions):
     assert store.bump() == 1
     with sessions() as db:
         assert db.get(SharedVersion, REGISTRY_VERSION).version == 1
+
+
+def test_visible_registry_query_never_deserializes_foreign_rows(sessions):
+    store = DatabaseRegistryStore(sessions)
+    docs = {
+        "mine": _doc("mine", "alice"),
+        "shared": _doc("shared", "bob", matter_id="matter-1"),
+        "private": _doc("private", "bob"),
+    }
+    store.save_documents(docs, docs, set())
+    with sessions() as db:
+        # A foreign row that cannot deserialize must not affect Alice's read.
+        row = db.get(DocumentRegistryRow, "private")
+        row.data = {"invalid": True}
+        db.commit()
+
+    assert {d.id for d in store.load_visible_documents("alice")} == {"mine"}
+    assert {d.id for d in store.load_visible_documents("alice", {"matter-1"})} == {
+        "mine", "shared",
+    }
+    assert store.load_visible_documents("alice", document_id="private") == []
+    assert store.load_visible_documents("alice", set(), document_id="shared") == []
+
+
+def test_visible_registry_rejects_inconsistent_authorization_metadata(sessions):
+    store = DatabaseRegistryStore(sessions)
+    doc = _doc("mine", "alice")
+    store.save_documents({"mine": doc}, {"mine": doc}, set())
+    with sessions() as db:
+        row = db.get(DocumentRegistryRow, "mine")
+        row.data = {**row.data, "user_id": "bob"}
+        db.commit()
+    with pytest.raises(ValueError, match="authorization metadata mismatch"):
+        store.load_visible_documents("alice")
+
+
+@pytest.mark.asyncio
+async def test_scoped_read_paths_bypass_stale_global_registry(sessions, tmp_path):
+    svc = _service(sessions, tmp_path)
+    docs = {
+        "mine": _doc("mine", "alice"),
+        "shared": _doc("shared", "bob", matter_id="matter-1"),
+        "private": _doc("private", "bob"),
+    }
+    svc._store.save_documents(docs, docs, set())
+    # The read paths must not refresh or trust this process-global snapshot.
+    svc._documents = {"stale": _doc("stale", "alice")}
+    with patch.object(svc, "_maybe_refresh", side_effect=AssertionError("global cache read")):
+        assert await svc.count_documents("alice") == 1
+        assert {d.id for d in await svc.list_documents(
+            "alice", accessible_matter_ids={"matter-1"}
+        )} == {"mine", "shared"}
+        assert set(await svc.get_documents_by_filter(
+            "alice", accessible_matter_ids={"matter-1"}
+        )) == {"mine", "shared"}
+        assert await svc.get_document_text("private", "alice") is None

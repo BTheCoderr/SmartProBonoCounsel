@@ -1149,6 +1149,31 @@ class DocumentService:
             return doc
         return None
 
+    async def _read_visible_documents(
+        self,
+        user_id: str,
+        accessible_matter_ids: set[str] | None = None,
+        *,
+        document_id: str | None = None,
+    ) -> list[Document]:
+        """Read-only database path; never expose or modify the global cache."""
+        store = getattr(self, "_store", None)
+        if isinstance(store, DatabaseRegistryStore):
+            docs = await asyncio.to_thread(
+                store.load_visible_documents,
+                user_id,
+                accessible_matter_ids,
+                document_id=document_id,
+            )
+        else:
+            docs = list(self.documents.values())
+        return [
+            doc
+            for doc in docs
+            if (document_id is None or doc.id == document_id)
+            and self._can_access(doc, user_id, accessible_matter_ids)
+        ]
+
     async def get_document_text(
         self,
         doc_id: str,
@@ -1160,16 +1185,19 @@ class DocumentService:
         Resolves the stored file under the OWNER's upload dir (``doc.user_id``),
         so a matter member reading a shared document finds the owner's file.
         """
-        doc = await self.get_document(doc_id, user_id, accessible_matter_ids)
-        if not doc:
+        docs = await self._read_visible_documents(
+            user_id, accessible_matter_ids, document_id=doc_id
+        )
+        if not docs:
             return None
+        doc = docs[0]
         file_path = self._stored_file_path(doc)
         if not file_path:
             return None
         text = await self.extract_text(file_path, doc.content_type)
         return doc.filename, text
 
-    def _matching_documents(
+    async def _matching_documents(
         self,
         user_id: str,
         source: ConnectorType | None = None,
@@ -1177,11 +1205,7 @@ class DocumentService:
         accessible_matter_ids: set[str] | None = None,
     ) -> list[Document]:
         """Every document the caller may see that matches the filters (unpaged)."""
-        docs = [
-            d
-            for d in self.documents.values()
-            if self._can_access(d, user_id, accessible_matter_ids)
-        ]
+        docs = await self._read_visible_documents(user_id, accessible_matter_ids)
 
         if source:
             docs = [d for d in docs if d.source == source]
@@ -1198,7 +1222,7 @@ class DocumentService:
     ) -> int:
         """Total documents matching the same filters ``list_documents`` applies,
         across every page — what a pager needs, as opposed to the page length."""
-        return len(self._matching_documents(user_id, source, status, accessible_matter_ids))
+        return len(await self._matching_documents(user_id, source, status, accessible_matter_ids))
 
     async def list_documents(
         self,
@@ -1210,7 +1234,7 @@ class DocumentService:
         accessible_matter_ids: set[str] | None = None,
     ) -> list[Document]:
         """List documents scoped to the caller's tenant (owner + member matters)."""
-        docs = self._matching_documents(user_id, source, status, accessible_matter_ids)
+        docs = await self._matching_documents(user_id, source, status, accessible_matter_ids)
 
         # Sort by created_at descending
         docs.sort(key=lambda d: d.created_at, reverse=True)
@@ -1686,9 +1710,8 @@ class DocumentService:
         documents filed under matters the caller belongs to.
         """
         user_docs = {
-            doc_id: doc
-            for doc_id, doc in self.documents.items()
-            if self._can_access(doc, user_id, accessible_matter_ids)
+            doc.id: doc
+            for doc in await self._read_visible_documents(user_id, accessible_matter_ids)
         }
         logger.debug(f"[DocFilter Debug] Total docs for user {user_id}: {len(user_docs)}")
         logger.debug(

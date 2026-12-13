@@ -205,3 +205,13 @@ Per client IP, resolved through `TRUSTED_PROXIES`:
   built image. Dependabot opens update PRs weekly.
 - Advisories that are knowingly accepted are listed, with the reason, in the
   `pip-audit` step of `.github/workflows/ci.yml` and in `.trivyignore`.
+
+### Document registry hardening (in progress)
+
+Document list, count, document filter and original-text retrieval read owner- or
+server-authorized matter-scoped database rows rather than the process-wide
+registry snapshot. The read queries run off the event loop and reject a mismatch
+between row ownership columns and the serialized document. These are application
+query constraints, not PostgreSQL RLS. Other reads, mutations, startup and
+maintenance still use the global registry; H-03 remains open until those paths
+are migrated and forced PostgreSQL policies are tested under a non-superuser.
