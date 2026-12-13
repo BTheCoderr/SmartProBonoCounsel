@@ -261,8 +261,8 @@ the missing ones named otherwise:
 
 - a PostgreSQL `DATABASE_URL` (SQLite is single-process);
 - `REDIS_URL` (sessions, token revocations, lockouts and rate limits);
-- `VECTOR_DB=pinecone` (the embedded Chroma store is opened by one process
-  at a time; `PINECONE_API_KEY`, `PINECONE_ENVIRONMENT`, `PINECONE_INDEX_NAME`).
+- `VECTOR_DB=pinecone` (the embedded SQLite and Chroma stores require a single process;
+   `PINECONE_API_KEY`, `PINECONE_ENVIRONMENT`, `PINECONE_INDEX_NAME`).
 
 Replicas must share the data volume (`rag_data`): the encrypted originals,
 connector credentials and audit logs are files on it. In multi-process mode
@@ -309,8 +309,9 @@ When in doubt, restore the pre-deploy backup instead.
 ### Row-level security needs a non-superuser app role
 
 Migration 024 enables and **forces** PostgreSQL row-level security on the
-user-content tables (`app/rls.py`, SECURITY.md): a query that forgets its
-user filter still returns only the caller's rows. PostgreSQL exempts
+covered user-content tables (`app/rls.py`, SECURITY.md). Only these tables
+have database-enforced scope; the document registry and local vector index
+still depend on application-layer authorization. PostgreSQL exempts
 **superusers** (and roles with `BYPASSRLS`) from it, and the bundled stack's
 `POSTGRES_USER` is one. **In production the app refuses to start** while it
 connects as such a role — or while it cannot verify the role at all — and

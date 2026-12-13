@@ -1,3 +1,6 @@
+# Modified from CaseCite by SmartProBono Counsel.
+# Upstream copyright 2026 Thomas Unise. See LICENSE and NOTICE.md.
+import asyncio
 import logging
 import os
 import shutil
@@ -657,14 +660,16 @@ class SQLiteDB(VectorDBBase):
                     "embedding": doc["embedding"],
                 }
             )
-        return self.index.add(self.collection_name, chunks)
+        return await asyncio.to_thread(self.index.add, self.collection_name, chunks)
 
     async def search(
         self, query_embedding: list[float], top_k: int = 10, filter: dict | None = None
     ) -> list[dict[str, Any]]:
         if not _has_tenant_scope(filter):
             raise ValueError("a user_id or matter_id filter is required for search")
-        return self.index.search(self.collection_name, query_embedding, filter or {}, top_k)
+        return await asyncio.to_thread(
+            self.index.search, self.collection_name, query_embedding, filter or {}, top_k
+        )
 
     async def keyword_search(
         self, query: str, top_k: int, filter: dict | None, phrases: list[str] | None = None
@@ -672,26 +677,30 @@ class SQLiteDB(VectorDBBase):
         if not _has_tenant_scope(filter):
             raise ValueError("a user_id or matter_id filter is required for keyword search")
         try:
-            return self.index.keyword_search(self.collection_name, query, filter, top_k, phrases)
+            return await asyncio.to_thread(
+                self.index.keyword_search, self.collection_name, query, filter, top_k, phrases
+            )
         except UnsupportedFilter:
             return None
 
     async def get_embeddings(self, ids: list[str]) -> dict[str, list[float]]:
-        return self.index.embeddings(self.collection_name, ids)
+        return await asyncio.to_thread(self.index.embeddings, self.collection_name, ids)
 
     async def has_document(self, document_id: str) -> bool:
-        return self.index.has_document(self.collection_name, document_id)
+        return await asyncio.to_thread(self.index.has_document, self.collection_name, document_id)
 
     async def get_document_chunks(
         self, document_id: str, scope: dict, limit: int = 20
     ) -> list[dict[str, Any]]:
         if not _has_tenant_scope(scope):
             raise ValueError("a user_id or matter_id scope is required")
-        return self.index.document_chunks(self.collection_name, document_id, scope, limit)
+        return await asyncio.to_thread(
+            self.index.document_chunks, self.collection_name, document_id, scope, limit
+        )
 
     async def delete(self, ids: list[str]) -> bool:
         try:
-            self.index.delete_ids(self.collection_name, ids)
+            await asyncio.to_thread(self.index.delete_ids, self.collection_name, ids)
             return True
         except sqlite3.Error:
             logger.exception("SQLite chunk deletion failed")
@@ -699,7 +708,7 @@ class SQLiteDB(VectorDBBase):
 
     async def delete_by_document(self, document_id: str) -> bool:
         try:
-            self.index.delete_document_everywhere(document_id)
+            await asyncio.to_thread(self.index.delete_document_everywhere, document_id)
             return True
         except sqlite3.Error:
             logger.exception("SQLite document deletion failed")
@@ -707,7 +716,7 @@ class SQLiteDB(VectorDBBase):
 
     async def update_document_matter(self, document_id: str, matter_id: str | None) -> bool:
         try:
-            self.index.retag_everywhere(document_id, matter=matter_id or "")
+            await asyncio.to_thread(self.index.retag_everywhere, document_id, matter=matter_id or "")
             return True
         except (sqlite3.Error, ValueError):
             logger.exception("SQLite matter update failed")
@@ -715,20 +724,23 @@ class SQLiteDB(VectorDBBase):
 
     async def update_document_owner(self, document_id: str, user_id: str) -> bool:
         try:
-            self.index.retag_everywhere(document_id, owner=user_id)
+            await asyncio.to_thread(self.index.retag_everywhere, document_id, owner=user_id)
             return True
         except (sqlite3.Error, ValueError):
             logger.exception("SQLite owner update failed")
             return False
 
     async def get_stats(self) -> dict[str, Any]:
-        count = self.index.count(self.collection_name)
+        return await asyncio.to_thread(self._stats, self.collection_name)
+
+    def _stats(self, collection: str) -> dict[str, Any]:
+        count = self.index.count(collection)
         return {
             "total_chunks": count,
-            "total_documents": self.index.document_count(self.collection_name),
+            "total_documents": self.index.document_count(collection),
             "total_vectors": count,
-            "stored_embedding_dimensions": self.index.dimensions(self.collection_name),
-            "collection_name": self.collection_name,
+            "stored_embedding_dimensions": self.index.dimensions(collection),
+            "collection_name": collection,
             "db_type": "sqlite",
         }
 

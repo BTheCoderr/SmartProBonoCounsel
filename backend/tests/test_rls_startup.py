@@ -54,3 +54,14 @@ def test_the_setting_defaults_to_required():
     from app.config import Settings
 
     assert Settings.model_fields["rls_enforcement_required"].default is True
+
+
+def test_sqlite_vectors_require_single_worker(monkeypatch):
+    from app import database, main
+
+    monkeypatch.setattr(database, "IS_POSTGRES", True)
+    monkeypatch.setattr(main.settings, "redis_url", "redis://localhost:6379/0")
+    monkeypatch.setattr(main.settings, "vector_db", "sqlite")
+    assert "VECTOR_DB=sqlite requires a single process" in main.multi_process_requirements()
+    with pytest.raises(RuntimeError, match="VECTOR_DB=sqlite"):
+        main.check_single_process_deployment("2")

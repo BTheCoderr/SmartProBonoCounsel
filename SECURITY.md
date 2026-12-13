@@ -73,14 +73,18 @@ network, disk encryption, backups and the firm's own policies. No SOC 2, ISO
 - On PostgreSQL, row-level security is a second fence (migration 024,
   `app/rls.py`): every transaction carries the authenticated user's id, and
   forced policies on the content tables (conversations, analyses, review
-  tables, workflows, deep research runs, workspace sessions and their child
+  tables, workflows, deep research runs, workspace sessions, patent workspaces and their child
   rows) admit a row only when the caller owns it or belongs to its matter
   and is not walled off. Endpoints gated by an `admin.*` permission lift the
   fence, and so does system work that must see every matter (the retention
   task, data migrations), each with a logged reason; a session that merely
   has no user set sees nothing, so a code path that forgets to say who is
-  asking gets no rows rather than all of them. A query that forgets its
-  user filter still cannot return another user's rows. PostgreSQL exempts superusers from RLS, so in
+  asking gets no rows rather than all of them. For the tables with forced policies, a query that forgets its user filter
+  remains subject to those policies. This database fence does not cover
+  `document_registry`, `document_folders`, matters, memberships, ethical walls,
+  users, usage events or audit logs. Local vector chunks also have no PostgreSQL
+  RLS. These paths rely on application authorization and tenant-scoped retrieval;
+  extending the database fence is an open release-hardening task. PostgreSQL exempts superusers from RLS, so in
   production the app refuses to start unless its database role has the
   fence in force. SQLite has no RLS.
 - A workflow run re-checks the runner's matter membership (walls

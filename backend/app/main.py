@@ -138,6 +138,8 @@ def multi_process_requirements() -> list[str]:
         missing.append("a PostgreSQL DATABASE_URL (SQLite is single-process)")
     if not settings.redis_url:
         missing.append("REDIS_URL (sessions, revocations and rate limits are shared through Redis)")
+    if settings.vector_db == "sqlite":
+        missing.append("VECTOR_DB=sqlite requires a single process")
     if settings.vector_db == "chroma":
         missing.append(
             "a vector store that is not the embedded Chroma client (VECTOR_DB=pinecone): "

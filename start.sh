@@ -76,8 +76,8 @@ export TRUSTED_PROXIES=${TRUSTED_PROXIES:-127.0.0.1}
 
 # Start uvicorn as appuser for security
 echo "Starting uvicorn..."
-# ChromaDB PersistentClient uses SQLite which doesn't support concurrent
-# writes from multiple processes. Use 1 worker until switching to Pinecone.
+# Embedded SQLite and Chroma vector stores require one worker.
+# Startup checks reject unsupported multi-worker configurations.
 WORKER_COUNT=${UVICORN_WORKERS:-1}
 gosu appuser uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers $WORKER_COUNT &
 UVICORN_PID=$!

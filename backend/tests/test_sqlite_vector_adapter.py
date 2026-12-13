@@ -1,7 +1,9 @@
 """Integration checks of the real configured vector service interface."""
 
+import asyncio
 import os
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -34,6 +36,29 @@ class SQLiteAdapterTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(source.read_bytes(), b"legacy sentinel")
                 SQLiteDB(str(target))
                 self.assertIsInstance(vectordb.get_vector_db(), SQLiteDB)
+
+    async def test_slow_search_does_not_block_event_loop(self):
+        with tempfile.TemporaryDirectory() as root:
+            db = SQLiteDB(str(Path(root) / "vectors.sqlite3"))
+            loop = asyncio.get_running_loop()
+            started = asyncio.Event()
+            release = threading.Event()
+
+            def slow_search(*args):
+                loop.call_soon_threadsafe(started.set)
+                if not release.wait(timeout=3):
+                    raise AssertionError("Search blocked the event loop")
+                return []
+
+            with patch.object(db.index, "search", side_effect=slow_search):
+                task = asyncio.create_task(db.search([1, 0], filter={"user_id": "owner"}))
+                try:
+                    await asyncio.wait_for(started.wait(), timeout=2)
+                    self.assertFalse(task.done())
+                finally:
+                    release.set()
+                    await task
+                self.assertEqual(task.result(), [])
 
     async def test_research_interface(self):
         with tempfile.TemporaryDirectory() as root:
