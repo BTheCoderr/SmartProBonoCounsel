@@ -103,9 +103,20 @@ async def transfer_documents(from_user: str, to_user: str, matter_id: str | None
     from app.services.documents import document_service
     from app.services.vectordb import get_vector_db
 
+    from app.services.registry_store import DatabaseRegistryStore
+
+    if from_user == to_user:
+        return 0
+    if isinstance(getattr(document_service, "_store", None), DatabaseRegistryStore):
+        docs = await document_service._read_visible_documents(from_user)
+        if any(matter_id is None or doc.matter_id == matter_id for doc in docs):
+            raise TransferError(
+                "Document ownership transfers are temporarily unavailable pending "
+                "storage consistency verification. The account was not deleted."
+            )
+        return 0
+
     vector_db = get_vector_db()
-    if document_service.registry_backend == "database" and vector_db is None:
-        raise TransferError("Search storage unavailable; document transfer refused.")
     moved = 0
     docs = [
         d

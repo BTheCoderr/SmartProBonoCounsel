@@ -239,3 +239,14 @@ retagging but before registry commit still requires manual reconciliation.
 Cross-store transaction/recovery, ownership-transfer writes and complete
 registry RLS remain open release blockers; do not treat these changes as an
 atomic transfer guarantee.
+
+**Temporary release containment:** database-backed document matter moves and
+ownership transfers with documents are refused before modifying vector tags,
+files or registry rows. No-op moves and transfers without documents remain
+available. This is a deliberate temporary loss of functionality on the draft
+branch, not transfer recovery. Do not release as a complete collaboration
+system until the cross-store recovery protocol and its crash tests exist.
+Shared registry, permission and legal-hold version counters use one atomic
+SQL upsert to avoid losing concurrent increments; legacy cache writes no
+longer acknowledge an unseen post-commit version. PostgreSQL concurrency
+and full-suite verification are still required.

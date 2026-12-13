@@ -352,10 +352,10 @@ class DocumentService:
             logger.error(f"Error saving document index: {e}")
             raise RegistryWriteError() from e
         self._snapshot = current
-        try:
-            self._seen_version = self._store.version()
-        except Exception as e:  # noqa: BLE001 - the next refresh retries
-            logger.warning(f"Could not read the document registry version: {e}")
+        # A version read after our commit may include another worker's
+        # changes that were never loaded into this cache. Keep the previous
+        # seen version and force a refresh on the next access.
+        self._last_version_check = 0.0
 
     async def _write_upload_record(self, doc: Document, expected: str | None) -> str:
         """Persist only this upload; do not flush unrelated cached edits."""
@@ -551,24 +551,24 @@ class DocumentService:
         """
         from app.services.vectordb import get_vector_db
 
-        vector_db = get_vector_db()
         database = isinstance(getattr(self, "_store", None), DatabaseRegistryStore)
+        if database:
+            if all((doc.matter_id or None) == (target_matter_id or None) for doc in docs):
+                return []
+            # Do not retag confidential content until a durable cross-store
+            # recovery protocol and its authorization fences are verified.
+            raise DocumentMoveError(
+                "Document matter moves are temporarily unavailable pending "
+                "storage consistency verification."
+            )
+        vector_db = get_vector_db()
         moved: list[str] = []
         try:
             for doc in docs:
                 if (doc.matter_id or None) == (target_matter_id or None):
                     continue
-                if database and vector_db is None:
-                    raise DocumentMoveError("Search storage unavailable; document move refused.")
                 if self.is_held(doc):
                     raise DocumentMoveError("Document is on legal hold; document move refused.")
-                if database:
-                    # The caller supplied an authorized, freshly read record.
-                    # Until the cross-store move is transactional, refuse a
-                    # stale source rather than retagging its vectors.
-                    fresh = await self.get_document_for_read(doc.id, doc.user_id)
-                    if fresh is None or document_json(fresh) != document_json(doc):
-                        raise DocumentMoveError("Document changed; refresh and retry.")
                 if vector_db is not None and not await vector_db.update_document_matter(
                     doc.id, target_matter_id
                 ):
@@ -576,24 +576,10 @@ class DocumentService:
                         f"'{doc.filename}' could not be moved: its search index entries "
                         "could not be updated. Nothing else changed for that document."
                     )
-                if database:
-                    # Persist only this document. A failed cross-store commit
-                    # requires reconciliation; never report it as successful.
-                    expected = document_json(doc)
-                    updated = doc.model_copy(update={"matter_id": target_matter_id})
-                    try:
-                        await self._write_upload_record(updated, expected)
-                    except RegistryWriteError as e:
-                        logger.error("Document move requires reconciliation: %s", doc.id)
-                        raise DocumentMoveError(
-                            "Document move could not be confirmed; administrator "
-                            "reconciliation is required before retrying."
-                        ) from e
-                else:
-                    doc.matter_id = target_matter_id
+                doc.matter_id = target_matter_id
                 moved.append(doc.id)
         finally:
-            if moved and not database:
+            if moved:
                 self._save_index()
         return moved
 

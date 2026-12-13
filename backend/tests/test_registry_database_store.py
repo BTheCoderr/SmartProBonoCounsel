@@ -336,44 +336,52 @@ async def test_missing_vector_service_keeps_database_record_for_retry(sessions, 
 
 
 @pytest.mark.asyncio
-async def test_database_matter_move_refuses_stale_or_missing_vector_store(sessions, tmp_path):
+async def test_database_cross_store_moves_refused_before_mutation(sessions, tmp_path):
     from app.services.documents import DocumentMoveError
+    from app.services.offboarding import TransferError, transfer_documents
 
-    svc = _service(sessions, tmp_path)
-    doc = _doc("mine", "alice")
-    svc._store.write_owned_document(doc, expected=None)
-    with patch("app.services.vectordb.get_vector_db", return_value=None):
-        with pytest.raises(DocumentMoveError, match="Search storage unavailable"):
-            await svc.move_documents_to_matter([doc], "matter-1")
-    stale = doc.model_copy(update={"chunk_count": 999})
-    vectors = AsyncMock()
-    with (
-        patch("app.services.vectordb.get_vector_db", return_value=vectors),
-        patch.object(svc, "is_held", return_value=False),
-        pytest.raises(DocumentMoveError, match="Document changed"),
-    ):
-        await svc.move_documents_to_matter([stale], "matter-1")
-    vectors.update_document_matter.assert_not_awaited()
-    assert svc._store.load_visible_documents("alice")[0].matter_id is None
-
-
-@pytest.mark.asyncio
-async def test_database_matter_move_writes_only_one_document(sessions, tmp_path):
     svc = _service(sessions, tmp_path)
     mine = _doc("mine", "alice")
-    other = _doc("other", "bob")
-    svc._store.save_documents(
-        {"mine": mine, "other": other}, {"mine": mine, "other": other}, set()
-    )
-    svc._documents["other"] = other.model_copy(update={"chunk_count": 999})
+    svc._store.write_owned_document(mine, expected=None)
     vectors = AsyncMock()
-    vectors.update_document_matter.return_value = True
     with (
+        patch("app.services.documents.document_service", svc),
         patch("app.services.vectordb.get_vector_db", return_value=vectors),
-        patch.object(svc, "is_held", return_value=False),
         patch.object(svc, "_save_index", side_effect=AssertionError("global write")),
     ):
-        assert await svc.move_documents_to_matter([mine], "matter-1") == ["mine"]
-    vectors.update_document_matter.assert_awaited_once_with("mine", "matter-1")
-    assert svc._store.load_visible_documents("alice")[0].matter_id == "matter-1"
-    assert svc._store.load_visible_documents("bob")[0].chunk_count == 3
+        assert await svc.move_documents_to_matter([mine], None) == []
+        with pytest.raises(DocumentMoveError, match="temporarily unavailable"):
+            await svc.move_documents_to_matter([mine], "matter-1")
+        with pytest.raises(TransferError, match="temporarily unavailable"):
+            await transfer_documents("alice", "bob")
+        assert await transfer_documents("nobody", "bob") == 0
+    vectors.update_document_matter.assert_not_awaited()
+    vectors.update_document_owner.assert_not_awaited()
+    assert svc._store.load_visible_documents("alice") == [mine]
+    assert svc._store.load_visible_documents("bob") == []
+
+
+def test_concurrent_version_bumps_never_lose_updates(sessions):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    workers = 8
+    barrier = Barrier(workers)
+
+    def increment(_):
+        barrier.wait(timeout=10)
+        return DatabaseRegistryStore(sessions).bump()
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        versions = list(pool.map(increment, range(workers)))
+    assert sorted(versions) == list(range(1, workers + 1))
+    assert DatabaseRegistryStore(sessions).version() == workers
+
+
+def test_version_increment_rolls_back_with_transaction(sessions):
+    from app.services.shared_versions import _bump_sync
+
+    with sessions() as db:
+        assert _bump_sync(db, REGISTRY_VERSION) == 1
+        db.rollback()
+    assert DatabaseRegistryStore(sessions).version() == 0

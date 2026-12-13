@@ -51,17 +51,30 @@ def bump(name: str) -> int:
         return 0
 
 
-def _bump_sync(db, name: str) -> int:
+def version_increment_statement(dialect: str, name: str):
+    """Atomic upsert, including two writers creating the first counter."""
     from app.models.registry import SharedVersion
 
-    row = db.get(SharedVersion, name)
-    if row is None:
-        row = SharedVersion(name=name, version=0)
-        db.add(row)
-    row.version = int(row.version or 0) + 1
-    row.updated_at = datetime.now(UTC).replace(tzinfo=None)
+    if dialect == "postgresql":
+        from sqlalchemy.dialects.postgresql import insert
+    elif dialect == "sqlite":
+        from sqlalchemy.dialects.sqlite import insert
+    else:
+        raise ValueError("Unsupported shared-version database")
+    table = SharedVersion.__table__
+    now = datetime.now(UTC).replace(tzinfo=None)
+    statement = insert(table).values(name=name, version=1, updated_at=now)
+    return statement.on_conflict_do_update(
+        index_elements=[table.c.name],
+        set_={"version": table.c.version + 1, "updated_at": now},
+    ).returning(table.c.version)
+
+
+def _bump_sync(db, name: str) -> int:
     db.flush()
-    return int(row.version)
+    statement = version_increment_statement(db.get_bind().dialect.name, name)
+    value = db.execute(statement).scalar_one()
+    return int(value)
 
 
 async def get_version_async(name: str) -> int:
@@ -94,13 +107,7 @@ async def bump_async(name: str) -> int:
 async def bump_in_session(db: AsyncSession, name: str) -> int:
     """Bump inside the caller's transaction, so the counter and the change it
     announces commit together (or not at all)."""
-    from app.models.registry import SharedVersion
-
-    row = await db.get(SharedVersion, name)
-    if row is None:
-        row = SharedVersion(name=name, version=0)
-        db.add(row)
-    row.version = int(row.version or 0) + 1
-    row.updated_at = datetime.now(UTC).replace(tzinfo=None)
     await db.flush()
-    return int(row.version)
+    statement = version_increment_statement(db.get_bind().dialect.name, name)
+    result = await db.execute(statement)
+    return int(result.scalar_one())

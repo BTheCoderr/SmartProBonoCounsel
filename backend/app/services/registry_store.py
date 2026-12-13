@@ -371,16 +371,9 @@ def _version(db, name: str) -> int:
 
 
 def _bump(db, name: str) -> int:
-    from app.models.registry import SharedVersion
+    from app.services.shared_versions import _bump_sync
 
-    row = db.get(SharedVersion, name)
-    if row is None:
-        row = SharedVersion(name=name, version=0)
-        db.add(row)
-    row.version = int(row.version or 0) + 1
-    row.updated_at = datetime.now(UTC).replace(tzinfo=None)
-    db.flush()
-    return int(row.version)
+    return _bump_sync(db, name)
 
 
 def import_json_into_database(
