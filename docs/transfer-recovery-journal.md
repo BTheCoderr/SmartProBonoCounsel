@@ -19,3 +19,18 @@ Online database-backed transfers remain blocked. Before restoring them,
 integrate the journal with authorization, document and search visibility
 fences, encrypted file movement, registry commits and crash recovery. Test
 failure at every boundary with real PostgreSQL and SQLite vector storage.
+
+## Startup containment
+
+After database initialization, startup checks the journal under an explicit
+logged bypass, before registry import, file encryption or index reconciliation.
+An active operation or an unreadable journal stops startup. Completed or
+rolled-back operations do not block startup. The database registry is loaded
+before maintenance is scheduled.
+
+The gate does not lock documents against operations initiated after startup.
+Until online recovery exists, operators must stop every worker before
+creating or resolving journal entries; online transfers remain disabled.
+The gate does not independently verify that terminal journal entries correspond
+to correct files or vector tags. Full PostgreSQL startup integration remains
+a release requirement.
