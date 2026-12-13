@@ -230,3 +230,12 @@ cannot silently leave another collaborator's derived text behind. Operator retry
 and global maintenance remain legacy paths. The expected-state check does not
 serialize file/vector work against concurrent transfers or holds; that remains
 an open release blocker.
+
+Matter move admission now uses a fresh scoped record; database-backed moves
+reject stale records, holds and unavailable vector storage, and persist only
+the affected document. Ownership-transfer inventory uses scoped counts and
+refuses a transfer when its vector service is missing. A failure after vector
+retagging but before registry commit still requires manual reconciliation.
+Cross-store transaction/recovery, ownership-transfer writes and complete
+registry RLS remain open release blockers; do not treat these changes as an
+atomic transfer guarantee.

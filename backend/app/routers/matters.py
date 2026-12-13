@@ -701,11 +701,10 @@ async def move_documents_to_matter(
     matter = await _require_member_matter(db, matter_id, current_user.user_id)
     docs = []
     for doc_id in dict.fromkeys(body.document_ids):  # de-duplicated, order kept
-        doc = document_service.documents.get(doc_id)
-        if doc is None or not (
-            doc.user_id == current_user.user_id
-            or (doc.matter_id and doc.matter_id in owned_matters)
-        ):
+        doc = await document_service.get_document_for_read(
+            doc_id, current_user.user_id, owned_matters
+        )
+        if doc is None:
             raise NotFoundError("Document not found")
         docs.append(doc)
     target = None if matter.is_personal else matter_id

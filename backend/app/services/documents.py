@@ -552,11 +552,23 @@ class DocumentService:
         from app.services.vectordb import get_vector_db
 
         vector_db = get_vector_db()
+        database = isinstance(getattr(self, "_store", None), DatabaseRegistryStore)
         moved: list[str] = []
         try:
             for doc in docs:
                 if (doc.matter_id or None) == (target_matter_id or None):
                     continue
+                if database and vector_db is None:
+                    raise DocumentMoveError("Search storage unavailable; document move refused.")
+                if self.is_held(doc):
+                    raise DocumentMoveError("Document is on legal hold; document move refused.")
+                if database:
+                    # The caller supplied an authorized, freshly read record.
+                    # Until the cross-store move is transactional, refuse a
+                    # stale source rather than retagging its vectors.
+                    fresh = await self.get_document_for_read(doc.id, doc.user_id)
+                    if fresh is None or document_json(fresh) != document_json(doc):
+                        raise DocumentMoveError("Document changed; refresh and retry.")
                 if vector_db is not None and not await vector_db.update_document_matter(
                     doc.id, target_matter_id
                 ):
@@ -564,10 +576,24 @@ class DocumentService:
                         f"'{doc.filename}' could not be moved: its search index entries "
                         "could not be updated. Nothing else changed for that document."
                     )
-                doc.matter_id = target_matter_id
+                if database:
+                    # Persist only this document. A failed cross-store commit
+                    # requires reconciliation; never report it as successful.
+                    expected = document_json(doc)
+                    updated = doc.model_copy(update={"matter_id": target_matter_id})
+                    try:
+                        await self._write_upload_record(updated, expected)
+                    except RegistryWriteError as e:
+                        logger.error("Document move requires reconciliation: %s", doc.id)
+                        raise DocumentMoveError(
+                            "Document move could not be confirmed; administrator "
+                            "reconciliation is required before retrying."
+                        ) from e
+                else:
+                    doc.matter_id = target_matter_id
                 moved.append(doc.id)
         finally:
-            if moved:
+            if moved and not database:
                 self._save_index()
         return moved
 
@@ -1193,6 +1219,15 @@ class DocumentService:
         if doc and self._can_access(doc, user_id, accessible_matter_ids):
             return doc
         return None
+
+    async def get_document_for_read(
+        self, doc_id: str, user_id: str, accessible_matter_ids: set[str] | None = None
+    ) -> Document | None:
+        """Return a fresh, scoped read without exposing the global registry."""
+        docs = await self._read_visible_documents(
+            user_id, accessible_matter_ids, document_id=doc_id
+        )
+        return docs[0] if docs else None
 
     async def _read_visible_documents(
         self,

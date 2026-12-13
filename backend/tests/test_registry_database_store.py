@@ -333,3 +333,47 @@ async def test_missing_vector_service_keeps_database_record_for_retry(sessions, 
     assert saved.status == DocumentStatus.DELETE_FAILED
     assert saved.metadata["deletion"]["failed_step"] == "vectors"
     derived.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_database_matter_move_refuses_stale_or_missing_vector_store(sessions, tmp_path):
+    from app.services.documents import DocumentMoveError
+
+    svc = _service(sessions, tmp_path)
+    doc = _doc("mine", "alice")
+    svc._store.write_owned_document(doc, expected=None)
+    with patch("app.services.vectordb.get_vector_db", return_value=None):
+        with pytest.raises(DocumentMoveError, match="Search storage unavailable"):
+            await svc.move_documents_to_matter([doc], "matter-1")
+    stale = doc.model_copy(update={"chunk_count": 999})
+    vectors = AsyncMock()
+    with (
+        patch("app.services.vectordb.get_vector_db", return_value=vectors),
+        patch.object(svc, "is_held", return_value=False),
+        pytest.raises(DocumentMoveError, match="Document changed"),
+    ):
+        await svc.move_documents_to_matter([stale], "matter-1")
+    vectors.update_document_matter.assert_not_awaited()
+    assert svc._store.load_visible_documents("alice")[0].matter_id is None
+
+
+@pytest.mark.asyncio
+async def test_database_matter_move_writes_only_one_document(sessions, tmp_path):
+    svc = _service(sessions, tmp_path)
+    mine = _doc("mine", "alice")
+    other = _doc("other", "bob")
+    svc._store.save_documents(
+        {"mine": mine, "other": other}, {"mine": mine, "other": other}, set()
+    )
+    svc._documents["other"] = other.model_copy(update={"chunk_count": 999})
+    vectors = AsyncMock()
+    vectors.update_document_matter.return_value = True
+    with (
+        patch("app.services.vectordb.get_vector_db", return_value=vectors),
+        patch.object(svc, "is_held", return_value=False),
+        patch.object(svc, "_save_index", side_effect=AssertionError("global write")),
+    ):
+        assert await svc.move_documents_to_matter([mine], "matter-1") == ["mine"]
+    vectors.update_document_matter.assert_awaited_once_with("mine", "matter-1")
+    assert svc._store.load_visible_documents("alice")[0].matter_id == "matter-1"
+    assert svc._store.load_visible_documents("bob")[0].chunk_count == 3

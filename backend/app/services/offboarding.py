@@ -77,7 +77,7 @@ async def owned_work(session: AsyncSession, user_id: str) -> OwnedWork:
         shared_matters=await _count(
             session, Matter, Matter.owner_id == user_id, Matter.is_personal.is_(False)
         ),
-        documents=sum(1 for d in document_service.documents.values() if d.user_id == user_id),
+        documents=await document_service.count_documents(user_id),
         chat_sessions=await _count(session, ChatSessionDB, ChatSessionDB.user_id == user_id),
         contract_analyses=await _count(
             session, ContractAnalysisRun, ContractAnalysisRun.user_id == user_id
@@ -104,6 +104,8 @@ async def transfer_documents(from_user: str, to_user: str, matter_id: str | None
     from app.services.vectordb import get_vector_db
 
     vector_db = get_vector_db()
+    if document_service.registry_backend == "database" and vector_db is None:
+        raise TransferError("Search storage unavailable; document transfer refused.")
     moved = 0
     docs = [
         d
