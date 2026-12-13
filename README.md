@@ -8,6 +8,8 @@ Open-source legal research, document review, drafting and patent workflows. Lear
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
+[Public frontend preview](https://bthecoderr.github.io/SmartProBonoCounsel/) (interface only) · [Release review](https://github.com/BTheCoderr/SmartProBonoCounsel/pull/5) · [Contribute](CONTRIBUTING.md) · [Security](SECURITY.md)
+
 SmartProBono Counsel is an **open-source, self-hosted** legal research platform. Upload your firm's documents, ask questions, and research cases & judges — on infrastructure you control. Documents, the search index and chat history are stored on your own servers. AI features send your questions and the relevant document text to the AI providers **you** configure, under your own API keys (BYOK); nothing is sent to the project maintainers, and there is no telemetry. See [What leaves your infrastructure](#what-leaves-your-infrastructure).
 
 ## What it does
@@ -94,7 +96,8 @@ continues to apply to those versions.
 ### Run it (self-contained: bundles Postgres, Redis, and an HTTPS proxy)
 
 ```bash
-git clone https://github.com/BTheCoderr/SmartProBonoCounsel.git counsel-local && cd counsel-local
+# During release review, application source is on the development branch:
+git clone --branch fix/local-vector-storage https://github.com/BTheCoderr/SmartProBonoCounsel.git counsel-local && cd counsel-local
 cp .env.example .env
 
 # 1. Generate the three REQUIRED secrets (the .env.example placeholders

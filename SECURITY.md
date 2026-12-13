@@ -4,19 +4,13 @@
 
 ## Supported Versions
 
-Security fixes are made on `main` and shipped in the next tagged release. Only
-the latest release is supported; there are no back-ports to older versions.
-
-| Version | Supported |
-|---------|-----------|
-| Latest release | Yes |
-| Older releases | No — upgrade to the latest |
+No stable Counsel release has been published. Security fixes are developed on the active release candidate. Include the exact source commit in your report.
 
 ## Reporting a Vulnerability
 
 Please report vulnerabilities privately, not in a public issue or pull request.
 
-1. Use GitHub's private vulnerability reporting for the current repository (if enabled; otherwise contact the maintainer privately via their GitHub profile, not a public issue):
+1. Use GitHub's private vulnerability reporting for the current repository (if enabled; otherwise email bferrell@smartprobono.org, not a public issue):
    <https://github.com/BTheCoderr/SmartProBonoCounsel/security/advisories/new>
 2. Include a description, the affected version or commit, steps to reproduce,
    the impact you expect, and a suggested fix if you have one.
