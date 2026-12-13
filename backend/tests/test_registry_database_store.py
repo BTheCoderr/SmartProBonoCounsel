@@ -88,7 +88,23 @@ def test_folders_round_trip(sessions):
     store.save_folders({"u1": ["/Cases", "/Cases/Smith"], "u2": []})
     assert store.load_folders() == {"u1": ["/Cases", "/Cases/Smith"], "u2": []}
     store.save_folders({"u1": ["/Cases"]})
+    assert store.load_folders() == {"u1": ["/Cases"], "u2": []}
+    store.save_folders({}, removed={"u2"})
     assert store.load_folders() == {"u1": ["/Cases"]}
+
+
+def test_independent_registry_writes_preserve_other_owners(sessions):
+    first = DatabaseRegistryStore(sessions)
+    second = DatabaseRegistryStore(sessions)
+    assert first.load_folders() == second.load_folders() == {}
+    first.save_folders({"alice": ["/Alice"]})
+    second.save_folders({"bob": ["/Bob"]})
+    assert first.load_user_folders("alice") == ["/Alice"]
+    assert second.load_user_folders("bob") == ["/Bob"]
+    first.save_folders({"alice": ["/Updated"]})
+    assert second.load_folders() == {"alice": ["/Updated"], "bob": ["/Bob"]}
+    second.save_folders({}, removed={"bob"})
+    assert first.load_folders() == {"alice": ["/Updated"]}
 
 
 def test_index_json_is_imported_once_and_kept(sessions, tmp_path):

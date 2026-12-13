@@ -370,12 +370,24 @@ class DocumentService:
         except Exception as e:  # noqa: BLE001 - folders are a convenience, never fatal
             logger.error(f"Error loading folders: {e}")
 
-    def _save_folders(self):
-        """Persist the per-user folder lists."""
+    def _refresh_user_folders(self, user_id: str) -> None:
+        """Read only this owner's current folders before a shared-store operation."""
+        if isinstance(getattr(self, "_store", None), DatabaseRegistryStore):
+            self.folders[user_id] = self._store.load_user_folders(user_id)
+
+    def _save_folders(self, user_id: str):
+        """Persist only the changed owner in the shared database."""
         try:
-            self._store.save_folders(self.folders)
-        except Exception as e:  # noqa: BLE001
+            if isinstance(self._store, DatabaseRegistryStore):
+                if user_id in self.folders:
+                    self._store.save_folders({user_id: self.folders[user_id]})
+                else:
+                    self._store.save_folders({}, removed={user_id})
+            else:
+                self._store.save_folders(self.folders)
+        except Exception as e:
             logger.error(f"Error saving folders: {e}")
+            raise RegistryWriteError() from e
 
     @staticmethod
     def _normalize_folder(raw: str) -> str:
@@ -394,20 +406,23 @@ class DocumentService:
 
     def list_folders(self, user_id: str) -> list[str]:
         """List the user's explicit folders (sorted)."""
+        self._refresh_user_folders(user_id)
         return sorted(self.folders.get(user_id, []))
 
     def create_folder(self, user_id: str, name: str) -> str:
         """Create (persist) an explicit folder for the user. Returns its normalized path."""
         path = self._normalize_folder(name)
+        self._refresh_user_folders(user_id)
         existing = self.folders.setdefault(user_id, [])
         if path not in existing:
             existing.append(path)
-            self._save_folders()
+            self._save_folders(user_id)
         return path
 
     def delete_folder(self, user_id: str, path: str) -> bool:
         """Delete a folder; documents inside it move back to General (root)."""
         normalized = self._normalize_folder(path)
+        self._refresh_user_folders(user_id)
         existing = self.folders.get(user_id, [])
         if normalized in existing:
             existing.remove(normalized)
@@ -419,7 +434,7 @@ class DocumentService:
             ):
                 doc.folder_path = None
                 moved = True
-        self._save_folders()
+        self._save_folders(user_id)
         if moved:
             self._save_index()
         return True
@@ -1430,9 +1445,10 @@ class DocumentService:
             except OSError as e:
                 logger.error(f"Error removing user upload dir {user_dir}: {e}")
 
-        # Drop the user's folder list.
+        # Drop only this user's folder list, even if the local cache is stale.
+        self._refresh_user_folders(user_id)
         if self.folders.pop(user_id, None) is not None:
-            self._save_folders()
+            self._save_folders(user_id)
 
         return {
             "documents_deleted": deleted,

@@ -199,24 +199,38 @@ class DatabaseRegistryStore:
         with self._sessions() as db:
             return {row.user_id: list(row.folders or []) for row in db.query(DocumentFolderRow)}
 
-    def save_folders(self, folders: dict[str, list[str]]) -> None:
+    def load_user_folders(self, user_id: str) -> list[str]:
+        from app.models.registry import DocumentFolderRow
+
+        with self._sessions() as db:
+            row = db.get(DocumentFolderRow, user_id)
+            return list(row.folders or []) if row is not None else []
+
+    def save_folders(
+        self, folders: dict[str, list[str]], *, removed: set[str] | None = None
+    ) -> None:
+        """Upsert only supplied users; absent users are never implicit deletions."""
         from sqlalchemy import delete
 
         from app.models.registry import DocumentFolderRow
 
+        removed = removed or set()
+        if removed.intersection(folders):
+            raise ValueError("Cannot update and remove the same folder owner")
+        if not folders and not removed:
+            return
         now = datetime.now(UTC).replace(tzinfo=None)
         with self._sessions() as db:
-            existing = {row.user_id: row for row in db.query(DocumentFolderRow)}
             for user_id, paths in folders.items():
-                row = existing.pop(user_id, None)
+                row = db.get(DocumentFolderRow, user_id)
                 if row is None:
                     db.add(DocumentFolderRow(user_id=user_id, folders=list(paths), updated_at=now))
                 elif list(row.folders or []) != list(paths):
                     row.folders = list(paths)
                     row.updated_at = now
-            if existing:
+            if removed:
                 db.execute(
-                    delete(DocumentFolderRow).where(DocumentFolderRow.user_id.in_(list(existing)))
+                    delete(DocumentFolderRow).where(DocumentFolderRow.user_id.in_(removed))
                 )
             _bump(db, REGISTRY_VERSION)
             db.commit()
