@@ -330,3 +330,14 @@ use a lock and compare-and-set. This is not a complete Redis audit:
 session-list and revocation-write durability still need review, and the
 script requires a live Redis regression (standalone Redis, as bundled;
 Redis Cluster cross-slot behavior is not supported by this implementation).
+
+### Shared revocation write acknowledgement
+
+In production, explicit token revocation and deleted-account tombstones now
+require an acknowledged Redis write. Unavailable Redis returns HTTP 503
+instead of reporting that a local marker invalidated tokens across workers.
+Logout no longer suppresses refresh-token store outages; it revokes the
+refresh token before the access token. These checks do not make multiple
+revocations or session-list mutations atomic, and do not guarantee Redis
+persistence after an acknowledged write. Session-list concurrency,
+file-backed persistence failures and live Redis integration remain open.

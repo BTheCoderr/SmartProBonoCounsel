@@ -921,19 +921,26 @@ async def logout(
     request: Request, response: Response, current_user: TokenData = Depends(get_current_user)
 ) -> StatusResponse:
     """Logout and invalidate current session."""
-    # Revoke the access token
-    auth_service.revoke_token(current_user.jti)
-
-    # Also revoke the refresh token from the cookie so it can't mint new access
-    # tokens after logout (the access-token JTI alone doesn't cover it).
+    # Revoke the cookie refresh token first, leaving the current access token
+    # usable for a retry if shared revocation fails. Only invalid-token errors
+    # are ignorable; Redis outages and failed writes must propagate.
     raw_refresh = request.cookies.get("refresh_token")
     if raw_refresh:
         try:
             refresh_data = auth_service.verify_token(raw_refresh)
-            if refresh_data.token_type == "refresh":
+        except HTTPException as exc:
+            if exc.status_code != 401:
+                raise
+        except (JWTError, ValueError, KeyError):
+            pass  # invalid/expired token
+        else:
+            if (
+                refresh_data.token_type == "refresh"
+                and refresh_data.user_id == current_user.user_id
+            ):
                 auth_service.revoke_token(refresh_data.jti)
-        except (HTTPException, AppError, JWTError, ValueError, KeyError):
-            pass  # already invalid/expired — nothing to revoke
+
+    auth_service.revoke_token(current_user.jti)
 
     # Terminate session
     session_manager.terminate_session(current_user.user_id, current_user.jti)
