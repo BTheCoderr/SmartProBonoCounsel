@@ -3,7 +3,6 @@ import sqlite3
 from contextlib import closing
 
 import pytest
-
 from repair_vector_scope import repair
 
 

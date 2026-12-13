@@ -1,10 +1,10 @@
 """Offline inventory of known derived references and source-rollback finalization."""
-from datetime import UTC, datetime
 
-from sqlalchemy import MetaData, Table, Text, cast, func, or_, select, update
+from datetime import UTC, datetime
 
 from app.models.transfer_journal import DocumentTransfer
 from app.rls import rls_bypass
+from sqlalchemy import MetaData, Table, Text, cast, func, or_, select, update
 
 # Direct IDs use equality. JSON fields use a conservative substring match:
 # a false positive requires manual review rather than silently releasing data.

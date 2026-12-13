@@ -2,11 +2,10 @@ from datetime import UTC, datetime
 from unittest.mock import Mock
 
 import pytest
-from sqlalchemy import Column, Integer, MetaData, String, Table, create_engine
-from sqlalchemy.orm import sessionmaker
-
 from app.models.transfer_journal import DocumentTransfer
 from app.rls import rls_bypass
+from sqlalchemy import Column, Integer, MetaData, String, Table, create_engine
+from sqlalchemy.orm import sessionmaker
 from transfer_derived import FinalizationRefused, finalize_source_rollback, reference_counts
 
 TABLES = {

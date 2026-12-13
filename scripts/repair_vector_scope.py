@@ -35,41 +35,43 @@ def repair(source: Path, manifest: Path, destination: Path) -> dict[str, int]:
         scopes[doc_id] = (owner, matter)
     with tempfile.TemporaryDirectory(prefix=".scope-repair-", dir=destination.parent) as tmp:
         staged = Path(tmp) / "vectors.sqlite3"
-        with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as src:
-            with closing(sqlite3.connect(staged)) as db:
-                src.backup(db)
-                db.execute("PRAGMA journal_mode=DELETE")
-                db.execute("PRAGMA synchronous=FULL")
-                with db:
-                    db.execute("BEGIN IMMEDIATE")
-                    total = db.execute("SELECT count(*) FROM chunks").fetchone()[0]
-                    changed = 0
-                    for (doc_id,) in db.execute("SELECT DISTINCT document_id FROM chunks"):
-                        if doc_id not in scopes:
-                            raise ValueError("Orphaned vector document; refusing repair")
-                        owner, matter = scopes[doc_id]
-                        changed += db.execute(
-                            "UPDATE chunks SET user_id=?, matter_id=?, "
-                            "metadata=json_set(metadata,'$.user_id',?,'$.matter_id',?) "
-                            "WHERE document_id=? AND (user_id IS NOT ? OR matter_id IS NOT ? "
-                            "OR json_extract(metadata,'$.user_id') IS NOT ? "
-                            "OR coalesce(json_extract(metadata,'$.matter_id'),'') IS NOT ?)",
-                            (owner, matter, owner, matter, doc_id, owner, matter, owner, matter),
-                        ).rowcount
-                    for doc_id, owner, matter, meta in db.execute(
-                        "SELECT document_id,user_id,matter_id,metadata FROM chunks"
+        with (
+            closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as src,
+            closing(sqlite3.connect(staged)) as db,
+        ):
+            src.backup(db)
+            db.execute("PRAGMA journal_mode=DELETE")
+            db.execute("PRAGMA synchronous=FULL")
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                total = db.execute("SELECT count(*) FROM chunks").fetchone()[0]
+                changed = 0
+                for (doc_id,) in db.execute("SELECT DISTINCT document_id FROM chunks"):
+                    if doc_id not in scopes:
+                        raise ValueError("Orphaned vector document; refusing repair")
+                    owner, matter = scopes[doc_id]
+                    changed += db.execute(
+                        "UPDATE chunks SET user_id=?, matter_id=?, "
+                        "metadata=json_set(metadata,'$.user_id',?,'$.matter_id',?) "
+                        "WHERE document_id=? AND (user_id IS NOT ? OR matter_id IS NOT ? "
+                        "OR json_extract(metadata,'$.user_id') IS NOT ? "
+                        "OR coalesce(json_extract(metadata,'$.matter_id'),'') IS NOT ?)",
+                        (owner, matter, owner, matter, doc_id, owner, matter, owner, matter),
+                    ).rowcount
+                for doc_id, owner, matter, meta in db.execute(
+                    "SELECT document_id,user_id,matter_id,metadata FROM chunks"
+                ):
+                    data = json.loads(meta)
+                    if (owner, matter) != scopes[doc_id] or (
+                        data.get("document_id") != doc_id
+                        or data.get("user_id") != owner
+                        or (data.get("matter_id") or "") != matter
                     ):
-                        data = json.loads(meta)
-                        if (owner, matter) != scopes[doc_id] or (
-                            data.get("document_id") != doc_id
-                            or data.get("user_id") != owner
-                            or (data.get("matter_id") or "") != matter
-                        ):
-                            raise ValueError("Vector scope verification failed")
-                    if db.execute("SELECT count(*) FROM chunks").fetchone()[0] != total:
-                        raise ValueError("Chunk count changed")
-                    if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
-                        raise ValueError("Database integrity check failed")
+                        raise ValueError("Vector scope verification failed")
+                if db.execute("SELECT count(*) FROM chunks").fetchone()[0] != total:
+                    raise ValueError("Chunk count changed")
+                if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                    raise ValueError("Database integrity check failed")
         os.chmod(staged, 0o600)
         os.link(staged, destination)
     return {"chunks": total, "repaired": changed}

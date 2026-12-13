@@ -170,34 +170,36 @@ async def safe_download(
         pinned, host_header, extensions = _pinned(current, addresses[0])
         # A fresh client prevents pooling by pinned IP across logical TLS
         # origins, and keeps redirect-response cookies from following the URL.
-        async with new_hop_client(timeout) as client:
-            async with client.stream(
+        async with (
+            new_hop_client(timeout) as client,
+            client.stream(
                 "GET", pinned, headers={**(hop_headers or {}), **host_header}, extensions=extensions
-            ) as response:
-                if response.is_redirect:
-                    location = response.headers.get("location")
-                    if not location:
-                        response.raise_for_status()
-                        raise UnsafeURLError("Redirect without a Location header")
-                    # Relative redirects resolve against the hostname URL, not
-                    # the pinned one, so the next hop is validated by name.
-                    current = str(httpx.URL(current).join(location))
-                    if hop_headers and _origin(current) != origin:
-                        hop_headers = {
-                            k: v
-                            for k, v in hop_headers.items()
-                            if k.lower() not in _CREDENTIAL_HEADERS
-                        }
-                    continue
-                response.raise_for_status()
-                # Enforce declared size early when available.
-                declared = response.headers.get("content-length")
-                if declared and declared.isdigit() and int(declared) > max_bytes:
+            ) as response,
+        ):
+            if response.is_redirect:
+                location = response.headers.get("location")
+                if not location:
+                    response.raise_for_status()
+                    raise UnsafeURLError("Redirect without a Location header")
+                # Relative redirects resolve against the hostname URL, not
+                # the pinned one, so the next hop is validated by name.
+                current = str(httpx.URL(current).join(location))
+                if hop_headers and _origin(current) != origin:
+                    hop_headers = {
+                        k: v
+                        for k, v in hop_headers.items()
+                        if k.lower() not in _CREDENTIAL_HEADERS
+                    }
+                continue
+            response.raise_for_status()
+            # Enforce declared size early when available.
+            declared = response.headers.get("content-length")
+            if declared and declared.isdigit() and int(declared) > max_bytes:
+                raise ValueError(f"Remote file exceeds the {max_bytes}-byte limit")
+            chunks = bytearray()
+            async for chunk in response.aiter_bytes():
+                chunks.extend(chunk)
+                if len(chunks) > max_bytes:
                     raise ValueError(f"Remote file exceeds the {max_bytes}-byte limit")
-                chunks = bytearray()
-                async for chunk in response.aiter_bytes():
-                    chunks.extend(chunk)
-                    if len(chunks) > max_bytes:
-                        raise ValueError(f"Remote file exceeds the {max_bytes}-byte limit")
-                return bytes(chunks)
+            return bytes(chunks)
     raise UnsafeURLError(f"Too many redirects while fetching {url}")

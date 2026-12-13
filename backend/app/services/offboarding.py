@@ -101,9 +101,8 @@ async def transfer_documents(from_user: str, to_user: str, matter_id: str | None
     old owner, and nothing is deleted.
     """
     from app.services.documents import document_service
-    from app.services.vectordb import get_vector_db
-
     from app.services.registry_store import DatabaseRegistryStore
+    from app.services.vectordb import get_vector_db
 
     if from_user == to_user:
         return 0

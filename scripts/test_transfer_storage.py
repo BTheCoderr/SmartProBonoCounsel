@@ -4,7 +4,6 @@ from contextlib import closing
 
 import pytest
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-
 from transfer_storage import StorageMismatch, verify_storage
 
 

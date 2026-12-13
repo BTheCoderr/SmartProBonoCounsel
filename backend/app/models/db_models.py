@@ -65,8 +65,6 @@ from app.models.registry import (  # noqa: F401
     SharedVersion,
 )
 
-from app.models.transfer_journal import DocumentTransfer  # noqa: F401
-
 # Tabular review (schema-driven extraction across many documents)
 from app.models.review_tables import (  # noqa: F401
     ReviewCell,
@@ -81,6 +79,8 @@ from app.models.tracking import (  # noqa: F401
     InstanceSecretDB,
     WorkspaceSessionDB,
 )
+
+from app.models.transfer_journal import DocumentTransfer  # noqa: F401
 
 # AI usage events (metering and the server-key quota)
 from app.models.usage import UsageEvent  # noqa: F401
