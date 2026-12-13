@@ -48,6 +48,7 @@ jobs:
           pip install -r backend/requirements-dev.txt
           VECTOR_DB=chroma python -m pytest backend/tests/test_vectordb.py -k TestChromaInitFailure -v
           python -m pytest scripts/test_repair_vector_scope.py -q
+          python -m pytest scripts/test_transfer_storage.py -q
   dependency-candidate:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

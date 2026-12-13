@@ -34,3 +34,29 @@ creating or resolving journal entries; online transfers remain disabled.
 The gate does not independently verify that terminal journal entries correspond
 to correct files or vector tags. Full PostgreSQL startup integration remains
 a release requirement.
+
+
+## Offline storage consistency check
+
+After stopping all workers and making consistent, encrypted backups, run from
+the repository root with the normal application environment and dependencies:
+
+```sh
+PYTHONPATH=backend python scripts/check_transfer_storage.py --operation OPERATION_ID
+```
+
+The command acquires the server's exclusive POSIX instance lock, reads an
+active journal entry and authoritative registry row under an explicit operator
+bypass, and uses Counsel's AES-GCM decryption to authenticate the expected
+owner's file. It checks that every SQLite vector row for the document has the
+same ownership and matter in both indexed columns and JSON metadata, including
+across older model collections. It refuses misplaced files, duplicates at the
+source/target or legacy path, malformed metadata, and missing vectors for an
+indexed document. It outputs only the operation ID, endpoint, and counts.
+
+This command is read-only with respect to document data and journal state.
+It does not move files, repair vector tags, establish that every expected
+chunk exists, validate other derived tables or clear the startup gate.
+Use the offline vector repair utility on consistent backup copies if needed.
+A positive report is evidence for operator reconciliation, not authorization
+to mark an ownership transfer complete. Online transfers remain disabled.
