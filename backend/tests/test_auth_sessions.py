@@ -770,6 +770,32 @@ class TestRevocationStore:
             cfg.microsoft_client_id = None
             return AuthService()
 
+    @pytest.mark.parametrize("outage", ["missing", "error"])
+    def test_production_revocation_and_refresh_fail_closed(self, tmp_path, outage):
+        from fastapi import HTTPException
+
+        from app.redis_utils import RedisError
+
+        service = self._service(tmp_path)
+        redis = MagicMock()
+        redis.exists.side_effect = RedisError("offline")
+        redis.set.side_effect = RedisError("offline")
+        with (
+            patch("app.services.auth.settings.debug", False),
+            patch(
+                "app.services.auth.require_redis",
+                return_value=None if outage == "missing" else redis,
+            ),
+        ):
+            for operation in (
+                service._is_token_revoked,
+                service._is_user_revoked,
+                service.claim_refresh_token,
+            ):
+                with pytest.raises(HTTPException) as exc:
+                    operation("not-revoked")
+                assert exc.value.status_code == 503
+
     def test_revocation_survives_restart(self, tmp_path):
         first = self._service(tmp_path)
         first.revoke_token("jti-durable")
@@ -860,7 +886,12 @@ class TestDeletedUserToken:
 
         prod_like = MagicMock(wraps=auth_module.settings)
         prod_like.debug = False
-        with patch("app.services.auth.settings", prod_like):
+        healthy_redis = MagicMock()
+        healthy_redis.exists.return_value = 0
+        with (
+            patch("app.services.auth.settings", prod_like),
+            patch("app.services.auth.require_redis", return_value=healthy_redis),
+        ):
             resp = client.get("/api/v1/auth/me", headers=headers)
         assert resp.status_code == 401
 

@@ -1,3 +1,5 @@
+# Modified from CaseCite by SmartProBono Counsel.
+# Upstream copyright 2026 Thomas Unise. See LICENSE and NOTICE.md.
 """
 Authentication Service
 
@@ -24,7 +26,7 @@ from jwt.exceptions import PyJWTError as JWTError
 from pydantic import BaseModel, Field
 
 from app.config import settings
-from app.redis_utils import RedisError, get_redis
+from app.redis_utils import RedisError, get_redis, require_redis
 from app.services.audit import AuditEventType, audit_service
 
 logger = logging.getLogger(__name__)
@@ -337,13 +339,18 @@ class AuthService:
         if expiry is not None and expiry > time.time():
             return True
 
-        redis_client = get_redis()
+        redis_client = get_redis() if settings.debug else require_redis()
         if redis_client:
             try:
                 return bool(redis_client.exists(f"revoked_token:{jti}"))
-            except (RedisError, ConnectionError, OSError):
+            except (RedisError, ConnectionError, TimeoutError, OSError):
                 # The local store was already consulted above.
-                return False
+                if not settings.debug:
+                    raise HTTPException(
+                        status_code=503, detail="Session verification unavailable"
+                    ) from None
+        if not settings.debug:
+            raise HTTPException(status_code=503, detail="Session verification unavailable")
         return False
 
     def revoke_token(self, jti: str):
@@ -387,7 +394,7 @@ class AuthService:
         if expiry is not None and expiry > now:
             return _classify(self._rotated_tokens.get(jti))
 
-        redis_client = get_redis()
+        redis_client = get_redis() if settings.debug else require_redis()
         if redis_client:
             key = f"revoked_token:{jti}"
             try:
@@ -401,7 +408,14 @@ class AuthService:
                             rotated_at = None
                     return _classify(rotated_at)
             except (RedisError, ConnectionError, TimeoutError, OSError, RuntimeError) as e:
-                logger.warning(f"Redis refresh-claim failed: {e}, using local revocation store")
+                logger.warning("Redis refresh-claim failed: %s", type(e).__name__)
+                if not settings.debug:
+                    raise HTTPException(
+                        status_code=503, detail="Session verification unavailable"
+                    ) from e
+
+        elif not settings.debug:
+            raise HTTPException(status_code=503, detail="Session verification unavailable")
 
         self._revoked_tokens[jti] = now + _REVOCATION_TTL_SECONDS
         self._rotated_tokens[jti] = now
@@ -440,12 +454,15 @@ class AuthService:
         expiry = self._revoked_users.get(user_id)
         if expiry is not None and expiry > time.time():
             return True
-        redis_client = get_redis()
+        redis_client = get_redis() if settings.debug else require_redis()
         if redis_client:
             try:
                 return bool(redis_client.exists(f"revoked_user:{user_id}"))
-            except (RedisError, ConnectionError, OSError):
-                return False
+            except (RedisError, ConnectionError, TimeoutError, OSError):
+                if not settings.debug:
+                    raise HTTPException(status_code=503, detail="Session verification unavailable") from None
+        if not settings.debug:
+            raise HTTPException(status_code=503, detail="Session verification unavailable")
         return False
 
     def revoke_user_sessions(self, user_id: str) -> int:
