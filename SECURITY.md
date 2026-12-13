@@ -291,3 +291,16 @@ not flushed. Folder HTTP handlers offload synchronous store access to a worker
 thread. These changes do not yet serialize all upload, deletion or transfer
 paths, or install RLS on document_registry. Full PostgreSQL integration and
 HTTP regression testing remain required.
+
+### PostgreSQL transport consistency
+
+The async engine, sync registry engine and Alembic online migrations now
+share an explicit transport policy. Verified connections require
+certificate and hostname verification, a trusted PEM bundle, and an
+explicit network hostname. libpq uses sslmode=verify-full and disables
+GSS encryption negotiation to require the configured TLS policy. An
+explicit internal-network exception remains; development without a
+TLS setting is unencrypted. Conflicting URL TLS parameters are refused.
+The isolated tests verify driver arguments and SSL context behavior;
+a real PostgreSQL valid/invalid-certificate connection test is still
+required before release.
