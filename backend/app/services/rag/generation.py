@@ -221,6 +221,8 @@ def anthropic_uses_server_key(client) -> bool:
 def _server_anthropic():
     """The instance-level Anthropic client (ANTHROPIC_API_KEY), or None."""
     global _server_anthropic_client
+    if settings.hosted_zero_ai_spend:
+        return None
     if _server_anthropic_client is None and settings.anthropic_api_key:
         from anthropic import AsyncAnthropic
 

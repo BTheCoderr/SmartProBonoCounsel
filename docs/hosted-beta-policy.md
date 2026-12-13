@@ -52,3 +52,16 @@ still requires the operator bootstrap token. Codes are opaque, email-bound, sing
 and expire after 15 minutes. An account insert failure after proof consumption requires
 a fresh code. Do not enable paid provider keys. This backend increment is not a
 production release, and does not yet implement token budgeting or audit every SSO path.
+
+## Initial zero-AI-spend mode (draft)
+
+The dedicated Oracle beta compose sets `HOSTED_ZERO_AI_SPEND=true` and clears
+shared provider credentials. Startup rejects configured provider keys and custom
+AI endpoints in this mode. The common provider gate denies all AI requests,
+including BYOK and local gateways, and client factories suppress model creation.
+Self-hosted Community Edition leaves this setting false by default.
+
+This is an application-layer defense, not a verified network egress boundary.
+Keep registration closed and provider credentials absent until full call-site,
+background-job, and deployment egress tests pass. BYOK will be enabled only
+in a later audited mode. Token reservations are not implemented by this change.
