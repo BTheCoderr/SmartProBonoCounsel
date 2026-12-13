@@ -343,6 +343,26 @@ class DatabaseRegistryStore:
         with self._sessions() as db:
             return {row.user_id: list(row.folders or []) for row in db.query(DocumentFolderRow)}
 
+    def edit_owner_folder(self, user_id: str, path: str, *, remove: bool) -> None:
+        from app.services.folder_transactions import edit_folder
+
+        with self._sessions() as db:
+            if edit_folder(db, user_id, path, remove=remove):
+                _bump(db, REGISTRY_VERSION)
+                db.commit()
+
+    def move_owner_document_folder(
+        self, user_id: str, doc_id: str, path: str | None
+    ) -> bool:
+        from app.services.folder_transactions import move_document_folder
+
+        with self._sessions() as db:
+            found, changed = move_document_folder(db, user_id, doc_id, path)
+            if changed:
+                _bump(db, REGISTRY_VERSION)
+                db.commit()
+            return found
+
     def load_user_folders(self, user_id: str) -> list[str]:
         from app.models.registry import DocumentFolderRow
 

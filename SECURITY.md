@@ -281,3 +281,13 @@ applied over newer records. The trusted legacy store interface without an
 expected snapshot remains for compatibility; this does not establish full
 document RLS or serialize external file/vector side effects. PostgreSQL and
 complete application integration tests remain required.
+
+### Owner-scoped folder transactions
+
+Database-backed folder create, delete and document filing now serialize on the
+owner's folder row, and folder deletion updates affected owned document JSON
+and the version counter in the same transaction. Unrelated cached edits are
+not flushed. Folder HTTP handlers offload synchronous store access to a worker
+thread. These changes do not yet serialize all upload, deletion or transfer
+paths, or install RLS on document_registry. Full PostgreSQL integration and
+HTTP regression testing remain required.

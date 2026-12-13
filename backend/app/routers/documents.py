@@ -1,3 +1,4 @@
+import asyncio
 import logging
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
@@ -214,7 +215,7 @@ async def get_document_tree(
 @router.get("/folders")
 async def list_folders(current_user: TokenData = require_permission("documents.view")) -> dict:
     """List the current user's knowledge-base folders."""
-    return {"folders": document_service.list_folders(current_user.user_id)}
+    return {"folders": await asyncio.to_thread(document_service.list_folders, current_user.user_id)}
 
 
 @router.post("/folders")
@@ -223,10 +224,12 @@ async def create_folder(
 ) -> dict:
     """Create a knowledge-base folder."""
     try:
-        path = document_service.create_folder(current_user.user_id, body.name)
+        path = await asyncio.to_thread(document_service.create_folder, current_user.user_id, body.name)
     except ValueError as e:
         raise BadRequestError(str(e))
-    return {"path": path, "folders": document_service.list_folders(current_user.user_id)}
+    return {"path": path, "folders": await asyncio.to_thread(
+        document_service.list_folders, current_user.user_id
+    )}
 
 
 @router.delete("/folders")
@@ -237,7 +240,7 @@ async def delete_folder(
 ) -> dict:
     """Delete a folder; its documents move back to General (root)."""
     try:
-        document_service.delete_folder(current_user.user_id, path)
+        await asyncio.to_thread(document_service.delete_folder, current_user.user_id, path)
     except ValueError as e:
         raise BadRequestError(str(e))
     # Folder names are client-identifying, so the entry records the action only.
@@ -249,7 +252,9 @@ async def delete_folder(
         ip_address=get_client_ip(request),
         details={"action": "folder_deleted"},
     )
-    return {"status": "deleted", "folders": document_service.list_folders(current_user.user_id)}
+    return {"status": "deleted", "folders": await asyncio.to_thread(
+        document_service.list_folders, current_user.user_id
+    )}
 
 
 # ── Failed deletions (literal path BEFORE the /{document_id} routes) ──
@@ -391,7 +396,9 @@ async def move_document(
 ) -> dict:
     """Move a document into a folder (null/empty folder_path = General/root)."""
     try:
-        ok = document_service.move_document(document_id, current_user.user_id, body.folder_path)
+        ok = await asyncio.to_thread(
+            document_service.move_document, document_id, current_user.user_id, body.folder_path
+        )
     except ValueError as e:
         raise BadRequestError(str(e))
     if not ok:

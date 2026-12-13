@@ -447,3 +447,20 @@ def test_cached_edit_cannot_resurrect_deleted_record(sessions, tmp_path):
     with pytest.raises(RegistryWriteError):
         two._save_index()
     assert one._store.load_documents() == {}
+
+
+def test_folder_mutations_do_not_flush_unrelated_cached_edits(sessions, tmp_path):
+    svc = _service(sessions, tmp_path)
+    docs = {"a": _doc("a", "alice", folder_path="/Cases/Sub"),
+            "b": _doc("b", "bob", folder_path="/Cases")}
+    svc._store.save_documents(docs, docs, set())
+    svc._documents = {"b": _doc("b", "bob", chunk_count=999)}
+    with patch.object(svc, "_save_index", side_effect=AssertionError("global write")):
+        assert svc.create_folder("alice", "/Cases") == "/Cases"
+        assert svc.move_document("b", "alice", "/Wrong") is False
+        assert svc.move_document("a", "alice", "/Cases/New") is True
+        assert svc.delete_folder("alice", "/Cases") is True
+    stored = svc._store.load_documents()
+    assert stored["a"].folder_path is None
+    assert stored["b"].folder_path == "/Cases"
+    assert stored["b"].chunk_count == 3

@@ -453,6 +453,13 @@ class DocumentService:
     def create_folder(self, user_id: str, name: str) -> str:
         """Create (persist) an explicit folder for the user. Returns its normalized path."""
         path = self._normalize_folder(name)
+        if isinstance(getattr(self, "_store", None), DatabaseRegistryStore):
+            try:
+                self._store.edit_owner_folder(user_id, path, remove=False)
+            except Exception as e:
+                raise RegistryWriteError() from e
+            self._last_version_check = 0.0
+            return path
         self._refresh_user_folders(user_id)
         existing = self.folders.setdefault(user_id, [])
         if path not in existing:
@@ -463,6 +470,13 @@ class DocumentService:
     def delete_folder(self, user_id: str, path: str) -> bool:
         """Delete a folder; documents inside it move back to General (root)."""
         normalized = self._normalize_folder(path)
+        if isinstance(getattr(self, "_store", None), DatabaseRegistryStore):
+            try:
+                self._store.edit_owner_folder(user_id, normalized, remove=True)
+            except Exception as e:
+                raise RegistryWriteError() from e
+            self._last_version_check = 0.0
+            return True
         self._refresh_user_folders(user_id)
         existing = self.folders.get(user_id, [])
         if normalized in existing:
@@ -482,6 +496,14 @@ class DocumentService:
 
     def move_document(self, doc_id: str, user_id: str, folder_path: str | None) -> bool:
         """Move a document into a folder (None / '' / '/' = General/root). Owner-scoped."""
+        if isinstance(getattr(self, "_store", None), DatabaseRegistryStore):
+            path = self._normalize_folder(folder_path) if folder_path and folder_path != "/" else None
+            try:
+                found = self._store.move_owner_document_folder(user_id, doc_id, path)
+            except Exception as e:
+                raise RegistryWriteError() from e
+            self._last_version_check = 0.0
+            return found
         doc = self.documents.get(doc_id)
         if not doc or doc.user_id != user_id:
             return False
