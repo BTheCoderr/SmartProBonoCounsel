@@ -882,7 +882,8 @@ class PasswordResetService:
             raise self._unavailable()
         with self._reset_lock:
             expired = [
-                key for key, value in self._reset_tokens.items()
+                key
+                for key, value in self._reset_tokens.items()
                 if datetime.fromisoformat(value["expires_at"]) <= now
             ]
             for key in expired:
@@ -916,7 +917,8 @@ class PasswordResetService:
         with self._reset_lock:
             data = (
                 self._reset_tokens.pop(token_hash, None)
-                if consume else self._reset_tokens.get(token_hash)
+                if consume
+                else self._reset_tokens.get(token_hash)
             )
             if data and datetime.fromisoformat(data["expires_at"]) > datetime.now(UTC):
                 return data["email"]

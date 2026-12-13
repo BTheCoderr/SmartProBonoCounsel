@@ -85,7 +85,11 @@ def _send_via_smtp(to_email: str, subject: str, html_content: str) -> None:
     message.set_content("Please view the HTML version of this message.")
     message.add_alternative(html_content, subtype="html")
     context = ssl.create_default_context()
-    options = {"host": settings.smtp_host, "port": settings.smtp_port, "timeout": settings.smtp_timeout}
+    options = {
+        "host": settings.smtp_host,
+        "port": settings.smtp_port,
+        "timeout": settings.smtp_timeout,
+    }
     if settings.smtp_security == "tls":
         connection = smtplib.SMTP_SSL(**options, context=context)
     else:

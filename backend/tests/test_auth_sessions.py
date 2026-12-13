@@ -566,7 +566,7 @@ class TestResetTokenStorage:
 
         service = PasswordResetService()
         with (
-            patch("app.services.auth.settings.debug", True),
+            patch("app.services.auth.settings", settings.model_copy(update={"debug": True})),
             patch("app.services.auth.get_redis", return_value=None),
         ):
             token = service.generate_reset_token("user@example.test")
@@ -586,7 +586,7 @@ class TestResetTokenStorage:
         for method in ("setex", "get", "getdel"):
             getattr(redis, method).side_effect = RedisError("offline")
         with (
-            patch("app.services.auth.settings.debug", False),
+            patch("app.services.auth.settings", settings.model_copy(update={"debug": False})),
             patch(
                 "app.services.auth.require_redis",
                 return_value=None if outage == "missing" else redis,
@@ -604,6 +604,26 @@ class TestResetTokenStorage:
 
 
 class TestPasswordResetForSsoAccounts:
+    def test_invalid_password_does_not_spend_reset_link(self, client, users):
+        _uid, email = users.create()
+        token = password_reset_service.generate_reset_token(email)
+        with patch(
+            "app.services.password_policy.validate_password",
+            return_value=["Password does not meet the policy"],
+        ):
+            invalid = client.post(
+                "/api/v1/auth/reset-password",
+                json={"token": token, "new_password": NEW_PASSWORD},
+            )
+        assert invalid.status_code == 400, invalid.text
+        assert password_reset_service.verify_reset_token(token) == email
+        valid = client.post(
+            "/api/v1/auth/reset-password",
+            json={"token": token, "new_password": NEW_PASSWORD},
+        )
+        assert valid.status_code == 200, valid.text
+        assert password_reset_service.verify_reset_token(token) is None
+
     def test_forgot_password_issues_no_token_for_sso_only_account(self, client, users):
         _uid, email = users.create(password_hash=None)
         with patch.object(password_reset_service, "generate_reset_token") as generate:
@@ -824,7 +844,7 @@ class TestRevocationStore:
         redis.exists.side_effect = RedisError("offline")
         redis.set.side_effect = RedisError("offline")
         with (
-            patch("app.services.auth.settings.debug", False),
+            patch("app.services.auth.settings", settings.model_copy(update={"debug": False})),
             patch(
                 "app.services.auth.require_redis",
                 return_value=None if outage == "missing" else redis,
