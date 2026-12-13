@@ -50,3 +50,12 @@ Tested source: `25835a2924a65f763fad3997c2cd50c592523a43`.
 These results apply to the tested commit, not subsequent changes. Configuration validation is not physical host acceptance. No release authorization, publication or deployment is implied.
 
 Remaining gates: complete distributed license and asset provenance review; verify physical host storage/network isolation and administrator bootstrap; authenticated real-provider research acceptance; review skipped tests and obtain maintainer approval. Do not bundle unreviewed datasets or model weights.
+
+## Follow-up engineering evidence — 2026-12-13
+
+Tested source: `bcdffd8e34592f1b990dc8efd0582c6206ccac7a`.
+
+- All 32 jobs across six workflows succeeded: [push CI](https://github.com/BTheCoderr/SmartProBonoCounsel/actions/runs/49032765077), [PR CI](https://github.com/BTheCoderr/SmartProBonoCounsel/actions/runs/49032770775), [push vector](https://github.com/BTheCoderr/SmartProBonoCounsel/actions/runs/49032765140), [PR vector](https://github.com/BTheCoderr/SmartProBonoCounsel/actions/runs/49032770738), [push workflow security](https://github.com/BTheCoderr/SmartProBonoCounsel/actions/runs/49032765094), [PR workflow security](https://github.com/BTheCoderr/SmartProBonoCounsel/actions/runs/49032770664).
+- [Backend logs](https://github.com/BTheCoderr/SmartProBonoCounsel/actions/runs/49032770775/job/150821033563): 2481 passed, 18 skipped, 9 subtests passed; 74.38% coverage against 74% gate.
+- [Docker job](https://github.com/BTheCoderr/SmartProBonoCounsel/actions/runs/49032770775/job/150823356196) succeeded and logs confirm [SBOM artifact](https://github.com/BTheCoderr/SmartProBonoCounsel/actions/runs/49032770775/artifacts/16642470237) upload. Distribution license clearance remains open; review missing license metadata, bundled notices and corresponding-source obligations before distributing images.
+- CI success does not establish physical iMac acceptance or read-only host preflight execution. Those gates remain open, along with real-provider acceptance and maintainer approval. No release authorization is implied. This documentation update records historical evidence only; subsequent commits require their own CI verification.
