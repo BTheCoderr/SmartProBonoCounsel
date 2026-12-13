@@ -41,3 +41,14 @@ real client data until release and deployment security checks pass.
 
 Users can inspect their own remaining daily allowances in Settings → Usage.
 The allowance read endpoint does not spend a workspace admission.
+
+## Verified registration backend (draft)
+
+`HOSTED_VERIFIED_REGISTRATION=true` enables email ownership proof for non-bootstrap
+registrations. Keep `ALLOW_REGISTRATION=false` until the UI and integration tests
+are complete. Default email attempt limits are 3 per address, 10 per IP and 50
+globally per UTC day, shared by registration and recovery. The first administrator
+still requires the operator bootstrap token. Codes are opaque, email-bound, single-use
+and expire after 15 minutes. An account insert failure after proof consumption requires
+a fresh code. Do not enable paid provider keys. This backend increment is not a
+production release, and does not yet implement token budgeting or audit every SSO path.

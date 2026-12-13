@@ -1557,6 +1557,13 @@ class RegisterRequest(BaseModel):
     # Required only for bootstrapping the first (admin) account when the operator
     # has set REGISTRATION_BOOTSTRAP_TOKEN. Ignored for subsequent registrations.
     bootstrap_token: str | None = None
+    registration_code: str | None = Field(default=None, max_length=128)
+
+
+class RegistrationEmailRequest(BaseModel):
+    """Start registration with an email only, never a password."""
+
+    email: EmailStr
 
 
 class ForgotPasswordRequest(BaseModel):

@@ -114,6 +114,11 @@ class Settings(BaseSettings):
     hosted_account_daily_request_limit: int = Field(default=0, ge=0)
     hosted_global_daily_request_limit: int = Field(default=0, ge=0)
     hosted_daily_signup_limit: int = Field(default=0, ge=0)
+    # Opt-in hosted verification; private Community Edition is unchanged.
+    hosted_verified_registration: bool = False
+    hosted_email_daily_per_address: int = Field(default=3, ge=1)
+    hosted_email_daily_per_ip: int = Field(default=10, ge=1)
+    hosted_email_daily_global: int = Field(default=50, ge=1)
     hosted_browser_daily_signup_limit: int = Field(default=0, ge=0)
     hosted_daily_research_limit: int = Field(default=0, ge=0)
     hosted_daily_upload_limit: int = Field(default=0, ge=0)
