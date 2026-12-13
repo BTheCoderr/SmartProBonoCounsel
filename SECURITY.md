@@ -261,3 +261,11 @@ protect unfenced tables such as document_registry, and does not replace
 the non-superuser cross-tenant integration suite. Custom additional policies
 require review before using this draft; they are deliberately refused by
 the production enforcement gate.
+
+Document content, original-file and detail endpoints, batched document ID
+reads, and the document tree now use scoped database queries rather than
+the shared cache. On PostgreSQL shared reads recheck current membership and
+ethical walls in the same SQL statement, treating the request's matter list
+as an upper bound. This is still application-enforced SQL authorization, not
+a forced RLS policy on document_registry. SQLite retains application-level
+membership checks, and legacy cache mutation and maintenance paths remain.

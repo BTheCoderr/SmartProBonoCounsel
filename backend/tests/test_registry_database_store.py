@@ -385,3 +385,33 @@ def test_version_increment_rolls_back_with_transaction(sessions):
         assert _bump_sync(db, REGISTRY_VERSION) == 1
         db.rollback()
     assert DatabaseRegistryStore(sessions).version() == 0
+
+
+@pytest.mark.asyncio
+async def test_batch_read_and_tree_do_not_use_stale_cache(sessions, tmp_path):
+    svc = _service(sessions, tmp_path)
+    docs = {
+        "mine": _doc("mine", "alice"),
+        "shared": _doc("shared", "bob", matter_id="matter-1"),
+        "private": _doc("private", "bob"),
+    }
+    svc._store.save_documents(docs, docs, set())
+    svc._documents = {"private": _doc("private", "alice")}
+    with patch.object(svc, "_maybe_refresh", side_effect=AssertionError("global cache read")):
+        found = await svc.get_documents_by_ids(
+            ["shared", "private", "mine", "shared"], "alice", {"matter-1"}
+        )
+        assert [doc.id for doc in found] == ["shared", "mine", "shared"]
+        assert await svc.get_documents_by_ids([], "alice") == []
+        assert await svc.get_document_for_read("private", "alice") is None
+        assert (await svc.get_document_tree("alice")).total_documents == 1
+
+
+def test_document_id_filter_is_explicit(sessions):
+    store = DatabaseRegistryStore(sessions)
+    docs = {"a": _doc("a", "alice"), "b": _doc("b", "alice")}
+    store.save_documents(docs, docs, set())
+    assert store.load_visible_documents("alice", document_ids=[]) == []
+    assert [doc.id for doc in store.load_visible_documents("alice", document_ids=["b"])] == ["b"]
+    with pytest.raises(ValueError, match="one document ID filter"):
+        store.load_visible_documents("alice", document_id="a", document_ids=["b"])

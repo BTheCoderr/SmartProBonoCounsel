@@ -531,3 +531,55 @@ async def test_rls_probe_detects_incomplete_catalog(scoped_sessions, change, res
             await conn.execute(text(restore))
     async with scoped_sessions() as db:
         assert (await rls.rls_status(db))["enforced"] is True
+
+
+async def test_scoped_registry_rechecks_membership_and_walls(rows):
+    """A stale or forged matter ID is insufficient to read shared documents."""
+    import asyncio
+
+    from sqlalchemy import create_engine, delete
+    from sqlalchemy.orm import sessionmaker
+
+    from app.models.registry import DocumentRegistryRow
+    from app.models.schemas import ConnectorType, Document, DocumentStatus
+    from app.services.registry_store import DatabaseRegistryStore
+
+    doc = Document(
+        id=f"doc-{rows['matter']}", user_id=rows["u1"], matter_id=rows["matter"],
+        filename="private.pdf", content_type="application/pdf", size=1,
+        source=ConnectorType.LOCAL, status=DocumentStatus.INDEXED,
+        created_at=datetime.now(UTC), chunk_count=1,
+    )
+    engine = create_engine(_scoped_url().replace("postgresql+asyncpg://", "postgresql+psycopg2://"))
+    store = DatabaseRegistryStore(sessionmaker(bind=engine))
+    allowed = {rows["matter"]}
+
+    async def visible(user):
+        with rls.scoped(user):
+            return await asyncio.to_thread(
+                store.load_visible_documents, user, allowed, document_id=doc.id
+            )
+
+    async with AsyncSessionLocal() as db:
+        db.add(DocumentRegistryRow(id=doc.id, user_id=doc.user_id,
+                                   matter_id=doc.matter_id, data=doc.model_dump(mode="json")))
+        await db.commit()
+    try:
+        assert [d.id for d in await visible(rows["u2"])] == [doc.id]
+        assert await visible(rows["u3"]) == []
+        async with AsyncSessionLocal() as db:
+            db.add(MatterWall(id=str(uuid.uuid4()), matter_id=rows["matter"], user_id=rows["u2"]))
+            await db.commit()
+        assert await visible(rows["u2"]) == []
+        async with AsyncSessionLocal() as db:
+            await db.execute(delete(MatterWall).where(MatterWall.matter_id == rows["matter"]))
+            await db.execute(delete(MatterMember).where(
+                MatterMember.matter_id == rows["matter"], MatterMember.user_id == rows["u2"]
+            ))
+            await db.commit()
+        assert await visible(rows["u2"]) == []
+    finally:
+        engine.dispose()
+        async with AsyncSessionLocal() as db:
+            await db.execute(delete(DocumentRegistryRow).where(DocumentRegistryRow.id == doc.id))
+            await db.commit()

@@ -225,6 +225,7 @@ class DatabaseRegistryStore:
         matter_ids: set[str] | None = None,
         *,
         document_id: str | None = None,
+        document_ids: list[str] | None = None,
     ) -> list[Document]:
         """Read only owner/member-matter candidates, not the global registry.
 
@@ -238,13 +239,38 @@ class DatabaseRegistryStore:
 
         if not user_id:
             raise ValueError("An authenticated user is required")
+        if document_id is not None and document_ids is not None:
+            raise ValueError("Use one document ID filter")
+        if document_ids is not None and not document_ids:
+            return []
         with self._sessions() as db:
             visibility = DocumentRegistryRow.user_id == user_id
             if matter_ids:
-                visibility = or_(visibility, DocumentRegistryRow.matter_id.in_(matter_ids))
+                shared = DocumentRegistryRow.matter_id.in_(matter_ids)
+                if db.get_bind().dialect.name == "postgresql":
+                    from sqlalchemy import and_, exists
+
+                    from app.models.matters import MatterMember, MatterWall
+
+                    # The request's membership snapshot is an upper bound,
+                    # not proof that membership still exists at query time.
+                    shared = and_(
+                        shared,
+                        exists().where(
+                            MatterMember.matter_id == DocumentRegistryRow.matter_id,
+                            MatterMember.user_id == user_id,
+                        ),
+                        ~exists().where(
+                            MatterWall.matter_id == DocumentRegistryRow.matter_id,
+                            MatterWall.user_id == user_id,
+                        ),
+                    )
+                visibility = or_(visibility, shared)
             query = db.query(DocumentRegistryRow).filter(visibility)
             if document_id is not None:
                 query = query.filter(DocumentRegistryRow.id == document_id)
+            if document_ids is not None:
+                query = query.filter(DocumentRegistryRow.id.in_(document_ids))
             result = []
             for row in query:
                 doc = Document(**row.data)

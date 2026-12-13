@@ -418,7 +418,7 @@ async def get_document_content(
     """Get the extracted text content of a document. Requires authentication."""
     import os
 
-    doc = await document_service.get_document(
+    doc = await document_service.get_document_for_read(
         document_id, current_user.user_id, accessible_matter_ids=accessible_matters
     )
     if not doc:
@@ -488,7 +488,7 @@ async def get_document_file(
     """Serve the original uploaded file as binary for visual rendering."""
     import os
 
-    doc = await document_service.get_document(
+    doc = await document_service.get_document_for_read(
         document_id, current_user.user_id, accessible_matter_ids=accessible_matters
     )
     if not doc:
@@ -558,7 +558,7 @@ async def get_document(
     accessible_matters: set[str] = Depends(_accessible_matter_ids),
 ) -> Document:
     """Get a specific document (own or shared via a matter). Requires auth."""
-    doc = await document_service.get_document(
+    doc = await document_service.get_document_for_read(
         document_id, current_user.user_id, accessible_matter_ids=accessible_matters
     )
     if not doc:

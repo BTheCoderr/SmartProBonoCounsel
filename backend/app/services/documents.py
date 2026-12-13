@@ -1729,8 +1729,8 @@ class DocumentService:
         folders: dict[str, dict] = {}
         sources = set()
 
-        user_docs = self._get_user_documents(user_id)
-        for doc in user_docs.values():
+        user_docs = await self._read_visible_documents(user_id)
+        for doc in user_docs:
             if doc.status != DocumentStatus.INDEXED:
                 continue
 
@@ -1813,7 +1813,7 @@ class DocumentService:
         return DocumentTreeResponse(
             tree=root_items,
             total_documents=len(
-                [d for d in user_docs.values() if d.status == DocumentStatus.INDEXED]
+                [d for d in user_docs if d.status == DocumentStatus.INDEXED]
             ),
             total_folders=len(folders),
             sources=list(sources),
@@ -1906,6 +1906,24 @@ class DocumentService:
         accessible_matter_ids: set[str] | None = None,
     ) -> list[Document]:
         """Get documents by their IDs, scoped to the caller (owner, or matter member)."""
+        store = getattr(self, "_store", None)
+        if isinstance(store, DatabaseRegistryStore):
+            # Keep each IN predicate bounded and preserve caller order and
+            # duplicates without loading unrelated documents into memory.
+            unique = list(dict.fromkeys(doc_ids))
+            by_id = {}
+            for offset in range(0, len(unique), 400):
+                batch = await asyncio.to_thread(
+                    store.load_visible_documents,
+                    user_id,
+                    accessible_matter_ids,
+                    document_ids=unique[offset:offset + 400],
+                )
+                by_id.update(
+                    (doc.id, doc) for doc in batch
+                    if self._can_access(doc, user_id, accessible_matter_ids)
+                )
+            return [by_id[doc_id] for doc_id in doc_ids if doc_id in by_id]
         return [
             self.documents[doc_id]
             for doc_id in doc_ids
