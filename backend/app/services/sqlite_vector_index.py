@@ -83,6 +83,60 @@ def _tenant_scope(condition: dict | None) -> bool:
     return isinstance(terms, list) and bool(terms) and all(_tenant_scope(term) for term in terms)
 
 
+def _tenant_candidates(condition: dict) -> list[tuple[str, str]]:
+    """Conservative indexed candidate scope; the full predicate still decides access.
+
+    For a conjunction, any required tenant condition is sufficient to narrow
+    candidates. For a disjunction, collect candidates from every branch.
+    Never translate optional metadata or caller-provided SQL identifiers.
+    """
+    for key in ("user_id", "matter_id"):
+        value = condition.get(key)
+        if isinstance(value, dict) and set(value) == {"$eq"}:
+            value = value["$eq"]
+        if isinstance(value, str) and value:
+            return [(key, value)]
+        if key == "matter_id" and isinstance(value, dict) and set(value) == {"$in"}:
+            ids = value["$in"]
+            if isinstance(ids, list) and ids and all(isinstance(v, str) and v for v in ids):
+                return [(key, item) for item in ids]
+    terms = condition.get("$and")
+    if isinstance(terms, list):
+        for term in terms:
+            if _tenant_scope(term):
+                return _tenant_candidates(term)
+    terms = condition.get("$or")
+    if isinstance(terms, list) and terms and all(_tenant_scope(term) for term in terms):
+        return [pair for term in terms for pair in _tenant_candidates(term)]
+    raise ValueError("user_id or matter_id scope required")
+
+
+# Fixed SQL identifiers and one JSON-bound array per tenant type avoid
+# interpolation of user values and SQLite's variable-count limit.
+_USER_CANDIDATES = (
+    "SELECT rowid FROM chunks WHERE collection=? AND user_id IN "
+    "(SELECT value FROM json_each(?))"
+)
+_MATTER_CANDIDATES = (
+    "SELECT rowid FROM chunks WHERE collection=? AND matter_id IN "
+    "(SELECT value FROM json_each(?))"
+)
+
+
+def _candidate_query(collection: str, scope: dict) -> tuple[str, list[str]]:
+    candidates = _tenant_candidates(scope)
+    clauses: list[str] = []
+    params: list[str] = []
+    for key, sql in (("user_id", _USER_CANDIDATES), ("matter_id", _MATTER_CANDIDATES)):
+        values = sorted({value for column, value in candidates if column == key})
+        if values:
+            clauses.append(sql)
+            params.extend((collection, json.dumps(values)))
+    if not clauses:
+        raise ValueError("user_id or matter_id scope required")
+    return " UNION ".join(clauses), params
+
+
 def _scope_predicate(scope: dict):
     """Validate the entire filter, then evaluate bound data without SQL generation."""
     compile_filter(scope)
@@ -223,12 +277,15 @@ class SQLiteVectorIndex:
                 return []
             if dims["dimensions"] != len(vector):
                 raise ValueError("Query dimensions differ from collection")
-            # compile_filter emits only allowlisted columns/operators; all values
-            # are bound parameters. Filtering takes place before vector ranking.
+            # Indexed tenant candidates are a superset of authorized rows.
+            # The original full predicate is retained, including metadata and
+            # nested AND/OR conditions. Only authorized embeddings are scored.
+            candidates, params = _candidate_query(collection, scope)
             cursor = db.execute(
                 "SELECT c.chunk_id,c.text,c.metadata,c.embedding FROM chunks c "
-                "WHERE c.collection = ? AND scope_allowed(c.user_id,c.matter_id,c.document_id,c.metadata)",
-                (collection,),
+                "WHERE c.rowid IN (" + candidates + ") "
+                "AND scope_allowed(c.user_id,c.matter_id,c.document_id,c.metadata)",  # noqa: S608
+                params,
             )
 
             def scored():

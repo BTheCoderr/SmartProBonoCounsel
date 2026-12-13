@@ -3,7 +3,9 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from app.services import sqlite_vector_index
 from app.services.sqlite_vector_index import SQLiteVectorIndex
 
 
@@ -41,6 +43,43 @@ class SQLiteVectorIndexTests(unittest.TestCase):
         self.assertEqual([x["rank"] for x in result], [1, 2])
         self.assertAlmostEqual(result[0]["similarity"], 1.0)
         self.assertAlmostEqual(result[1]["similarity"], 0.0)
+
+    def test_search_only_scores_indexed_tenant_candidates(self):
+        self.store.add("model-a", [
+            chunk(f"foreign-{i}", f"foreign-user-{i}", f"foreign-doc-{i}", [1, 0])
+            for i in range(200)
+        ])
+        checked = []
+        original = sqlite_vector_index._scope_predicate
+
+        def tracked(scope):
+            predicate = original(scope)
+
+            def allowed(user, matter, document, metadata):
+                checked.append(user)
+                return predicate(user, matter, document, metadata)
+
+            return allowed
+
+        scope = {"$or": [{"user_id": "alice"}, {"matter_id": {"$in": ["matter-1"]}}]}
+        with patch.object(sqlite_vector_index, "_scope_predicate", side_effect=tracked):
+            result = self.store.search("model-a", [1, 0], scope)
+        self.assertEqual([hit["id"] for hit in result], ["a", "shared"])
+        self.assertCountEqual(checked, ["alice", "bob"])
+
+    def test_nested_scope_keeps_full_predicate(self):
+        scope = {"$and": [
+            {"$or": [{"user_id": {"$eq": "alice"}}, {"matter_id": "matter-1"}]},
+            {"document_id": {"$in": ["doc-a", "doc-b"]}},
+        ]}
+        result = self.store.search("model-a", [1, 0], scope)
+        self.assertEqual([hit["id"] for hit in result], ["a"])
+        scope = {"user_id": "alice", "$or": [
+            {"document_id": "doc-a"}, {"document_id": "doc-b"}
+        ]}
+        self.assertEqual(
+            [hit["id"] for hit in self.store.search("model-a", [1, 0], scope)], ["a"]
+        )
 
     def test_unscoped_and_unsafe_filters_rejected(self):
         for scope in [None, {}, {"document_id": "doc-b"},
