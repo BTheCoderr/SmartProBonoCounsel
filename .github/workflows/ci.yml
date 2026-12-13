@@ -747,6 +747,15 @@ jobs:
           cd frontend
           npx playwright test --project=journeys --reporter=html
 
+      - name: Upload Counsel desktop and mobile preview evidence
+        if: success()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: counsel-browser-screenshots
+          path: frontend/test-results/**/0?-*.png
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Backend log on failure
         if: failure()
         run: tail -n 200 .journeys/backend.log .journeys/mock-llm.log
@@ -1035,6 +1044,29 @@ jobs:
 
           asyncio.run(main())
           PY
+
+      - name: Collect distribution review evidence from the running image
+        run: |
+          mkdir -p distribution-evidence
+          docker cp counsel-ci-app:/app/LICENSE distribution-evidence/LICENSE
+          docker cp counsel-ci-app:/app/NOTICE.md distribution-evidence/NOTICE.md
+          docker cp counsel-ci-app:/app/third-party-licenses distribution-evidence/third-party-licenses
+          docker exec counsel-ci-app dpkg-query -W > distribution-evidence/debian-packages.txt
+          docker exec counsel-ci-app sh -ec 'find /usr/share/doc -name copyright -print0 | tar --null -T - -czf -' > distribution-evidence/debian-copyright.tar.gz
+          docker exec counsel-ci-app python -c 'import importlib.metadata as m, json; print(json.dumps(sorted([{"name": d.metadata.get("Name", ""), "version": d.version, "license": d.metadata.get("License"), "license_expression": d.metadata.get("License-Expression"), "license_files": d.metadata.get_all("License-File") or []} for d in m.distributions()], key=lambda p: p["name"].lower()), indent=2))' > distribution-evidence/python-packages.json
+          docker exec counsel-ci-app find /opt/tiktoken -type f -exec sha256sum '{}' + > distribution-evidence/tokenizer-sha256.txt
+          docker exec counsel-ci-app printenv SOURCE_COMMIT > distribution-evidence/source-commit.txt
+          test -s distribution-evidence/debian-copyright.tar.gz
+          test -s distribution-evidence/python-packages.json
+          test -s distribution-evidence/tokenizer-sha256.txt
+
+      - name: Upload distribution review evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: distribution-license-evidence
+          path: distribution-evidence/
+          if-no-files-found: error
+          retention-days: 14
 
       # Trivy on hosted runners cannot read images from the container store
       # (containerd socket permission denied) — scan an exported tarball instead.
