@@ -214,20 +214,21 @@ def acquire_instance_lock(
         return
     if sys.platform == "win32":  # no advisory file locks of this kind
         return
-    import fcntl
     from pathlib import Path
+
+    from app.utils.instance_lock import instance_lock_path, open_instance_lock
 
     if shared is None:
         shared = multi_process_enabled() and not multi_process_requirements()
-    directory = Path(data_dir) if data_dir is not None else Path(settings.upload_dir).parent
-    directory.mkdir(parents=True, exist_ok=True)
-    lock_path = directory / ".instance.lock"
-    handle = open(lock_path, "a+")  # noqa: SIM115 - deliberately kept open
-    mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+    lock_path = (
+        Path(data_dir).resolve() / ".instance.lock"
+        if data_dir is not None
+        else instance_lock_path(settings.upload_dir)
+    )
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
     try:
-        fcntl.flock(handle.fileno(), mode | fcntl.LOCK_NB)
-    except OSError:
-        handle.close()
+        handle = open_instance_lock(lock_path, shared=shared)
+    except BlockingIOError:
         if shared:
             raise RuntimeError(
                 f"A single-process CaseCite instance holds {lock_path} exclusively, so "
@@ -238,8 +239,9 @@ def acquire_instance_lock(
             f"Another CaseCite process already holds {lock_path}. A single-process "
             "deployment may not share a data directory with another instance (set "
             "UVICORN_WORKERS and the shared stores it needs for a multi-process one; "
-            "see docs/deployment.md, Scaling). Stop the other instance, or if it "
-            "crashed without releasing the lock, remove the file and start again."
+            "see docs/deployment.md, Scaling). Stop the other instance. Never "
+            "remove the lock file to bypass the lock: the kernel releases the "
+            "lock when the process exits."
         ) from None
     _instance_lock_handle = handle
 

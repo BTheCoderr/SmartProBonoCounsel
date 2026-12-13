@@ -118,3 +118,14 @@ remain, preserve the journal and perform manual reconciliation; do not
 delete legal work just to satisfy this guard. Online transfers remain disabled.
 The application-level command and actual PostgreSQL schema still require
 integration tests.
+
+### Shared instance lock
+
+The server and offline recovery command use the same lock helper and derive
+the lock from the configured upload directory's parent, including when
+the upload directory itself is a symlink. Use the same application config
+and data directory for both. This is a cooperative local filesystem lock,
+not a distributed lock across differently configured volumes or hosts.
+Never unlink the lock file to get past a running worker. A normal process
+exit releases its kernel lock even if the file remains. Stop all workers
+before upgrading or running recovery.

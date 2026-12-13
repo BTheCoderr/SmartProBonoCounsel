@@ -27,8 +27,6 @@ def main() -> None:
         parser.error("Finalization requires explicit confirmation of untracked content review")
     if os.name != "posix":
         parser.error("This command requires POSIX offline locking")
-    import fcntl
-
     from app.config import settings
     from app.database import SyncSessionLocal
     from app.models.registry import DocumentRegistryRow
@@ -36,6 +34,7 @@ def main() -> None:
     from app.models.transfer_journal import DocumentTransfer
     from app.rls import bypassed
     from app.utils import file_crypto
+    from app.utils.instance_lock import instance_lock_path, open_instance_lock
 
     if settings.vector_db != "sqlite":
         parser.error("Only the SQLite vector backend is supported")
@@ -48,8 +47,7 @@ def main() -> None:
 
     # The server holds this same lock for its lifetime. Do not delete the
     # lock file to force access. Every worker sharing this instance must stop.
-    with (root.parent / ".instance.lock").open("a+") as lock:
-        fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with open_instance_lock(instance_lock_path(settings.upload_dir)):
         with bypassed("offline: inspect active document transfer"):
             with SyncSessionLocal() as db:
                 op = db.get(DocumentTransfer, args.operation, with_for_update=True)
