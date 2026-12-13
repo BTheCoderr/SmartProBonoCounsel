@@ -1003,6 +1003,9 @@ jobs:
           docker exec counsel-ci-app curl -fsS http://localhost/health
           docker exec counsel-ci-app curl -fsS http://localhost/ -o /dev/null
           docker exec counsel-ci-app curl -fsS http://localhost/addin/ -o /dev/null
+          for path in /docs /docs/oauth2-redirect /redoc /openapi.json; do
+            test "$(docker exec counsel-ci-app curl -sS -o /dev/null -w '%{http_code}' "http://localhost$path")" = 404
+          done
           test "$(docker exec counsel-ci-app printenv SOURCE_COMMIT)" = "$EXPECTED_SOURCE"
           docker exec counsel-ci-db psql -U test -d casecite_test -Atc 'SELECT version_num FROM alembic_version' | grep -E '.+'
           docker exec counsel-ci-app sh -ec 'test -s /app/LICENSE; test -s /app/NOTICE.md; for dir in frontend word-addin; do test -n "$(find /app/third-party-licenses/$dir -type f -print -quit)"; done'

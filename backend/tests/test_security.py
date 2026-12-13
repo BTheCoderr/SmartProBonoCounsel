@@ -627,6 +627,26 @@ class TestRateLimitBuckets:
 
         return RateLimiter()
 
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/api/v1/deep-research/plan",
+            "/api/v1/deep-research/run",
+            "/api/v1/contract-analysis/analyze",
+            "/api/v1/contract-analysis/chat",
+            "/api/v1/contract-analysis/compare",
+            "/api/v1/contract-analysis/draft/plan",
+            "/api/v1/contract-analysis/draft/generate",
+            "/api/v1/contract-analysis/practice-profile",
+            "/api/v1/workflows/3f2b8c1e-1111-2222-3333-444455556666/run",
+            "/api/v1/review-tables/3f2b8c1e-1111-2222-3333-444455556666/run",
+        ],
+    )
+    def test_expensive_ai_paths_have_lower_limits(self, path):
+        from app.middleware.security import rate_limit_bucket
+
+        assert self._limiter()._get_limit(rate_limit_bucket(path)) == (5, 60)
+
     def test_ids_are_collapsed(self):
         from app.middleware.security import rate_limit_bucket
 

@@ -1,3 +1,5 @@
+# Modified from CaseCite by SmartProBono Counsel.
+# Upstream copyright 2026 Thomas Unise. See LICENSE and NOTICE.md.
 """
 Security Middleware
 
@@ -85,6 +87,16 @@ class RateLimiter:
             # Expensive AI / extraction operations — stricter limits to prevent cost abuse
             "/api/v1/legal-docs": (20, 60),  # 20 per min (text extraction, PDF render)
             "/api/v1/strategy/brief": (5, 60),  # 5 per min
+            "/api/v1/deep-research/plan": (5, 60),
+            "/api/v1/deep-research/run": (5, 60),
+            "/api/v1/contract-analysis/analyze": (5, 60),
+            "/api/v1/contract-analysis/chat": (5, 60),
+            "/api/v1/contract-analysis/compare": (5, 60),
+            "/api/v1/contract-analysis/draft/plan": (5, 60),
+            "/api/v1/contract-analysis/draft/generate": (5, 60),
+            "/api/v1/contract-analysis/practice-profile": (5, 60),
+            "/api/v1/workflows/{id}/run": (5, 60),
+            "/api/v1/review-tables/{id}/run": (5, 60),
             # Job polling: the client polls every 2 s (30/min per tab) and the
             # limit is per IP, so an office NAT or a second tab must not push
             # a running job into "failed". Cheap in-memory reads — a dedicated
@@ -157,8 +169,8 @@ class RateLimiter:
         limit would not bound enumeration across ids.
         """
         self._cleanup_stale_entries()
-        max_requests, window = self._get_limit(path)
         path = rate_limit_bucket(path)
+        max_requests, window = self._get_limit(path)
 
         # Use Redis if available (sliding window with sorted sets)
         redis_client = require_redis()
