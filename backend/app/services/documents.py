@@ -1303,6 +1303,16 @@ class DocumentService:
         deleting it again resumes at that step. A document never disappears
         from the list while any of its content remains.
         """
+        store = getattr(self, "_store", None)
+        if isinstance(store, DatabaseRegistryStore):
+            docs = await self._read_visible_documents(
+                user_id, accessible_matter_ids, document_id=doc_id
+            )
+            if not docs:
+                return False
+            await self._delete_database_document(docs[0])
+            return True
+
         doc = self.documents.get(doc_id)
         if not doc or not self._can_access(doc, user_id, accessible_matter_ids):
             return False
@@ -1317,14 +1327,34 @@ class DocumentService:
             ) from e
         return True
 
+    async def _delete_database_document(self, doc: Document) -> None:
+        """Delete a previously authorized, freshly read document only."""
+        expected = document_json(doc)
+        await self._remove_document(doc, expected=expected)
+        try:
+            removed = await asyncio.to_thread(
+                self._store.discard_owned_document, doc, expected=expected
+            )
+            if not removed:
+                raise ValueError("Document changed during deletion")
+        except Exception as e:
+            raise RegistryWriteError(
+                "Document content was removed, but the registry deletion could "
+                "not be confirmed. Retry deletion after checking its current state."
+            ) from e
+        self._documents.pop(doc.id, None)
+        self._snapshot.pop(doc.id, None)
+        self._last_version_check = 0.0
+
     @staticmethod
     def deletion_progress(doc: Document) -> dict[str, bool]:
         """Which delete steps have completed for ``doc`` (all False if none)."""
         recorded = (doc.metadata or {}).get("deletion") or {}
         return {step: bool(recorded.get(step)) for step in DELETION_STEPS}
 
-    def _record_deletion_failure(
-        self, doc: Document, progress: dict[str, bool], step: str, error: str
+    async def _record_deletion_failure(
+        self, doc: Document, progress: dict[str, bool], step: str, error: str,
+        *, expected: str | None = None,
     ) -> None:
         """Keep the document listed as DELETE_FAILED with what did and did not
         complete, persisted so the failure survives a restart."""
@@ -1338,11 +1368,16 @@ class DocumentService:
             "attempts": int(previous.get("attempts") or 0) + 1,
         }
         try:
-            self._save_index()
+            if expected is not None:
+                await self._write_upload_record(doc, expected)
+            else:
+                self._save_index()
         except RegistryWriteError:
             logger.error(f"Could not persist the failed-deletion state of {doc.id}")
 
-    async def _remove_document(self, doc: Document) -> dict[str, bool]:
+    async def _remove_document(
+        self, doc: Document, *, expected: str | None = None
+    ) -> dict[str, bool]:
         """Remove one document's vectors, derived rows, stored file and registry
         entry, in that order, resuming at the first step not already recorded
         as done. The caller saves the index. Returns the completed steps."""
@@ -1363,22 +1398,38 @@ class DocumentService:
                     removed = await rag_service.delete_document(doc_id)
                 except Exception as e:  # vector stores raise their own exception trees
                     logger.error(f"Vector deletion failed for document {doc_id}: {e}")
-                    self._record_deletion_failure(doc, progress, "vectors", str(e))
+                    await self._record_deletion_failure(
+                        doc, progress, "vectors", str(e), expected=expected
+                    )
                     raise DocumentDeletionError(message) from e
                 if removed is False:
-                    self._record_deletion_failure(
-                        doc, progress, "vectors", "the vector store refused the delete"
+                    await self._record_deletion_failure(
+                        doc, progress, "vectors", "the vector store refused the delete",
+                        expected=expected,
                     )
                     raise DocumentDeletionError(message)
             else:
-                logger.warning(f"RAG service unavailable, skipping vector deletion for {doc_id}")
+                await self._record_deletion_failure(
+                    doc, progress, "vectors", "vector service unavailable", expected=expected
+                )
+                raise DocumentDeletionError(
+                    "The document's search index could not be removed; retry when "
+                    "the vector service is available."
+                )
             progress["vectors"] = True
 
         if not progress["derived"]:
             try:
-                await self._delete_derived_data([doc_id])
+                # The caller has authorized deletion of this exact document.
+                # A collaborator's derived analyses may be hidden by RLS.
+                from app.rls import bypassed
+
+                with bypassed("delete derived analyses for authorized document"):
+                    await self._delete_derived_data([doc_id])
             except DocumentDeletionError as e:
-                self._record_deletion_failure(doc, progress, "derived", str(e))
+                await self._record_deletion_failure(
+                    doc, progress, "derived", str(e), expected=expected
+                )
                 raise
             progress["derived"] = True
 
@@ -1400,7 +1451,9 @@ class DocumentService:
                     os.remove(legacy_file_path)
             except (ValueError, OSError) as e:
                 logger.error(f"Error deleting stored file for document {doc_id}: {e}")
-                self._record_deletion_failure(doc, progress, "file", str(e))
+                await self._record_deletion_failure(
+                    doc, progress, "file", str(e), expected=expected
+                )
                 raise DocumentDeletionError(
                     "The document's stored file could not be removed, so the document "
                     "was not deleted. Its search entries are already gone; it stays "
@@ -1409,8 +1462,9 @@ class DocumentService:
                 ) from e
             progress["file"] = True
 
-        # Remove from index
-        self.documents.pop(doc_id, None)
+        # Database callers delete exactly the expected row after cleanup.
+        if expected is None:
+            self.documents.pop(doc_id, None)
         return progress
 
     def failed_deletions(self) -> list[Document]:
@@ -1493,7 +1547,7 @@ class DocumentService:
         upload directory. Used for right-to-erasure (GDPR/CCPA)."""
         import shutil
 
-        doc_ids = [doc_id for doc_id, doc in self.documents.items() if doc.user_id == user_id]
+        doc_ids = [doc.id for doc in await self._read_visible_documents(user_id)]
         deleted = 0
         failed = 0
         on_hold = 0
@@ -1567,20 +1621,25 @@ class DocumentService:
         while its content remains searchable.
         """
 
-        user_docs = self._get_user_documents(user_id)
+        database = isinstance(getattr(self, "_store", None), DatabaseRegistryStore)
+        user_docs = await self._read_visible_documents(user_id)
         cleared = 0
         failed = 0
         on_hold = 0
-        for doc in list(user_docs.values()):
+        for doc in user_docs:
             try:
-                await self._remove_document(doc)
+                if database:
+                    await self._delete_database_document(doc)
+                else:
+                    await self._remove_document(doc)
                 cleared += 1
             except DocumentOnHoldError:
                 on_hold += 1
             except (DocumentDeletionError, OSError, ValueError, KeyError) as e:
                 failed += 1
                 logger.error(f"Error clearing document {doc.id}: {e}")
-        self._save_index()
+        if not database:
+            self._save_index()
 
         # Remove stray files — only once nothing that failed still needs its file.
         if not failed and not on_hold:

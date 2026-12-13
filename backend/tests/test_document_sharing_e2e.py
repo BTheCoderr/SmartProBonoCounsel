@@ -245,7 +245,9 @@ def test_matter_member_can_read_but_not_delete_owners_document_or_chat(client):
         )
 
         # The matter OWNER can delete a document a member filed under their matter.
-        with patch("app.services.documents.rag_service", None):
+        from unittest.mock import AsyncMock
+
+        with patch("app.services.documents.rag_service", AsyncMock()):
             resp = client.delete(f"/api/v1/documents/{doc_id}", headers=_headers(owner))
         assert resp.status_code == 200
         assert doc_id not in document_service.documents

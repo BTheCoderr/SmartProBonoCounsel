@@ -221,3 +221,12 @@ expected-state check and PostgreSQL row lock. A changed row or ambiguous
 failed insert is retained for reconciliation rather than destructively cleaned
 up. The existing global registry is still used by deletion, transfer, hold,
 reindex and other legacy mutation paths. This is not complete registry RLS.
+
+Database-backed user deletion and clear/purge paths now read only authorized
+records and remove the expected individual registry row. An unavailable vector
+service is a recorded deletion failure, not success. Derived-analysis cleanup
+uses an explicit logged bypass confined to the authorized document IDs so RLS
+cannot silently leave another collaborator's derived text behind. Operator retry
+and global maintenance remain legacy paths. The expected-state check does not
+serialize file/vector work against concurrent transfers or holds; that remains
+an open release blocker.

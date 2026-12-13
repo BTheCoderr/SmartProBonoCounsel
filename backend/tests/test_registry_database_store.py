@@ -7,7 +7,7 @@ losing an unsaved local change. index.json is imported once and kept.
 
 import json
 from datetime import UTC, datetime
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from app.models.registry import DocumentFolderRow, DocumentRegistryRow, SharedVersion
@@ -290,3 +290,46 @@ async def test_upload_record_writes_do_not_flush_unrelated_dirty_cache(sessions,
         await svc._write_upload_record(upload, expected)
     assert svc._store.load_visible_documents("bob")[0].chunk_count == 3
     assert svc._store.load_visible_documents("alice")[0].status == DocumentStatus.INDEXED
+
+
+@pytest.mark.asyncio
+async def test_database_delete_only_removes_the_authorized_row(sessions, tmp_path):
+    svc = _service(sessions, tmp_path)
+    docs = {"mine": _doc("mine", "alice"), "private": _doc("private", "bob")}
+    svc._store.save_documents(docs, docs, set())
+    svc._documents["private"] = docs["private"].model_copy(update={"chunk_count": 99})
+    rag = AsyncMock()
+    rag.delete_document.return_value = True
+    with (
+        patch("app.services.documents.settings") as settings,
+        patch("app.services.documents.rag_service", rag),
+        patch.object(svc, "_delete_derived_data", AsyncMock()) as derived,
+        patch.object(svc, "_save_index", side_effect=AssertionError("global write")),
+    ):
+        settings.upload_dir = str(tmp_path)
+        assert not await svc.delete_document("private", "alice")
+        rag.delete_document.assert_not_awaited()
+        assert await svc.delete_document("mine", "alice")
+        derived.assert_awaited_once_with(["mine"])
+    assert svc._store.load_visible_documents("alice") == []
+    assert svc._store.load_visible_documents("bob")[0].chunk_count == 3
+
+
+@pytest.mark.asyncio
+async def test_missing_vector_service_keeps_database_record_for_retry(sessions, tmp_path):
+    from app.services.documents import DocumentDeletionError
+
+    svc = _service(sessions, tmp_path)
+    doc = _doc("mine", "alice")
+    svc._store.write_owned_document(doc, expected=None)
+    with (
+        patch("app.services.documents.rag_service", None),
+        patch.object(svc, "_delete_derived_data", AsyncMock()) as derived,
+        patch.object(svc, "_save_index", side_effect=AssertionError("global write")),
+        pytest.raises(DocumentDeletionError, match="search index"),
+    ):
+        await svc.delete_document("mine", "alice")
+    saved = svc._store.load_visible_documents("alice")[0]
+    assert saved.status == DocumentStatus.DELETE_FAILED
+    assert saved.metadata["deletion"]["failed_step"] == "vectors"
+    derived.assert_not_awaited()
