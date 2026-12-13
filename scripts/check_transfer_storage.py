@@ -1,8 +1,9 @@
-"""Offline operator check or storage recovery. Never resolves the journal."""
+"""Offline storage recovery, reference inventory and restricted source rollback."""
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -13,11 +14,17 @@ from transfer_storage import StorageMismatch, verify_storage
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--operation", required=True, help="Active journal operation ID")
-    parser.add_argument("--recover", action="store_true", help="Repair storage to registry scope")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--recover", action="store_true", help="Repair storage to registry scope")
+    modes.add_argument("--finalize-source-rollback", action="store_true", help="Finalize verified rollback only")
+    parser.add_argument("--inventory-derived", action="store_true", help="Count known derived references")
+    parser.add_argument("--confirm-untracked-content-reviewed", action="store_true")
     parser.add_argument("--ciphertext-sha256", help="Digest from a trusted encrypted backup")
     args = parser.parse_args()
-    if args.recover != bool(args.ciphertext_sha256):
-        parser.error("--recover and --ciphertext-sha256 must be supplied together")
+    if (args.recover or args.finalize_source_rollback) != bool(args.ciphertext_sha256):
+        parser.error("Recovery or finalization requires --ciphertext-sha256; otherwise omit it")
+    if args.finalize_source_rollback != args.confirm_untracked_content_reviewed:
+        parser.error("Finalization requires explicit confirmation of untracked content review")
     if os.name != "posix":
         parser.error("This command requires POSIX offline locking")
     import fcntl
@@ -45,10 +52,10 @@ def main() -> None:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         with bypassed("offline: inspect active document transfer"):
             with SyncSessionLocal() as db:
-                op = db.get(DocumentTransfer, args.operation)
+                op = db.get(DocumentTransfer, args.operation, with_for_update=True)
                 if op is None or op.active_document_id != op.document_id:
                     raise StorageMismatch("Active operation not found")
-                row = db.get(DocumentRegistryRow, op.document_id)
+                row = db.get(DocumentRegistryRow, op.document_id, with_for_update=True)
                 if row is None:
                     raise StorageMismatch("Registry record missing")
                 doc = Document(**row.data)
@@ -81,13 +88,36 @@ def main() -> None:
                     )
                 else:
                     chunks = verify_storage(**scope)
+                counts = None
+                resolved = False
+                if args.inventory_derived or args.finalize_source_rollback:
+                    from transfer_derived import reference_counts
+
+                    counts = reference_counts(db, doc.id)
+                if args.finalize_source_rollback:
+                    from transfer_derived import finalize_source_rollback
+
+                    def verify_again():
+                        verify_storage(**scope)
+                        path = root / doc.user_id / (doc.id + os.path.splitext(doc.filename)[1])
+                        if hashlib.sha256(path.read_bytes()).hexdigest() != args.ciphertext_sha256:
+                            raise StorageMismatch("Ciphertext differs from trusted backup")
+
+                    finalize_source_rollback(
+                        db, op, actual_scope=actual,
+                        reviewed=args.confirm_untracked_content_reviewed,
+                        verify=verify_again, counts=counts,
+                    )
+                    db.commit()
+                    resolved = True
                 result = {
                     "operation": op.id,
                     "registry_endpoint": "source" if actual == source else "target",
                     "matching_chunks": chunks,
                     "file_authenticated": True,
                     "storage_recovery_requested": args.recover,
-                    "journal_resolved": False,
+                    "known_derived_reference_counts": counts,
+                    "journal_resolved": resolved,
                 }
         print(json.dumps(result))
 

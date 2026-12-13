@@ -88,3 +88,33 @@ journal. It does not validate all derived records, prove all expected chunks
 exist, or certify a complete ownership transfer. The pending journal keeps
 startup blocked. Full integration and real process/power-loss testing remain
 required. Online transfers remain disabled.
+
+
+## Restricted source-rollback finalization
+
+After storage recovery, use the same offline command with
+`--inventory-derived` to count structured document references in contract
+analyses, reviews, chat citations, deep research and workflows. A missing
+table or column is an error. JSON matching is conservative and can produce
+false positives; counts are not a complete provenance inventory. In particular,
+free-text answers, encrypted patent workspace content and other untracked
+material require independent review. No derived work is deleted or reassigned.
+
+Only if the authoritative registry still points to the original owner and
+matter, all known reference counts are zero, the file and vectors verify,
+the ciphertext matches a trusted pre-transfer backup, and an authorized
+operator has independently reviewed untracked material, use:
+
+```sh
+PYTHONPATH=backend python scripts/check_transfer_storage.py --operation OPERATION_ID --finalize-source-rollback --ciphertext-sha256 TRUSTED_BACKUP_SHA256 --confirm-untracked-content-reviewed
+```
+
+The exclusive instance lock remains held throughout. The journal and registry
+rows are locked and the journal revision/state is compared before committing
+a rolled_back terminal state. Any failed check leaves it unresolved. This
+does not certify that all derived data is attributable or all vector chunks
+exist. Target-owner completion is intentionally refused. If references
+remain, preserve the journal and perform manual reconciliation; do not
+delete legal work just to satisfy this guard. Online transfers remain disabled.
+The application-level command and actual PostgreSQL schema still require
+integration tests.
