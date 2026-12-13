@@ -304,3 +304,17 @@ TLS setting is unencrypted. Conflicting URL TLS parameters are refused.
 The isolated tests verify driver arguments and SSL context behavior;
 a real PostgreSQL valid/invalid-certificate connection test is still
 required before release.
+
+### Provider download transport hardening
+
+The existing safe_download path now requires globally routable unicast
+addresses (including explicit handling of IPv4-mapped IPv6 and rejection
+of scoped and transition IPv6 addresses). Each validated redirect hop uses
+a new HTTPX client; pinned IP origins cannot reuse a TLS connection or
+cookie jar across logical hostnames. Environment proxies and environment
+CA overrides are disabled for these provider downloads. This can affect
+installations that rely on corporate HTTP proxies or custom environment
+trust bundles. The change does not restrict operator-configured local model
+endpoints or establish SSRF coverage of every outbound request path. The
+transport helper has isolated regression coverage; full picker and live
+TLS integration remain required.
