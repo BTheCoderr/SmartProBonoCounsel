@@ -1,4 +1,6 @@
-"""Email delivery service (SendGrid).
+# Modified from CaseCite by SmartProBono Counsel.
+# Upstream copyright 2026 Thomas Unise. See LICENSE and NOTICE.md.
+"""Email delivery service (SendGrid or TLS-protected SMTP).
 
 Builds and sends transactional email. The SendGrid client performs synchronous
 HTTP, so sends are dispatched via ``asyncio.to_thread`` to stay off the event
@@ -9,6 +11,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import smtplib
+import ssl
+from email.message import EmailMessage
+from html import escape
 
 from app.config import settings
 
@@ -17,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 def build_password_reset_html(reset_url: str) -> str:
     """Render the password-reset email body."""
+    reset_url = escape(reset_url, quote=True)
     return f"""
                     <!DOCTYPE html>
                     <html>
@@ -58,31 +65,67 @@ def _send_via_sendgrid(sendgrid_key: str, to_email: str, subject: str, html_cont
     SendGridAPIClient(sendgrid_key).send(message)
 
 
-async def send_password_reset_email(to_email: str, reset_url: str) -> bool:
-    """Send the password-reset email; returns True once handed to SendGrid.
+def email_backend() -> str:
+    backend = settings.email_backend
+    if backend == "auto":
+        return "sendgrid" if settings.sendgrid_api_key else "disabled"
+    return backend
 
-    Never raises: the /auth/forgot-password response must not vary with
-    delivery outcome (email enumeration), so failures are logged and swallowed.
-    The token/URL is never logged.
-    """
-    sendgrid_key = getattr(settings, "sendgrid_api_key", None)
-    if not sendgrid_key:
-        logger.warning("SendGrid not configured - cannot send password reset email")
-        return False
 
-    try:
+def email_enabled() -> bool:
+    return email_backend() != "disabled"
+
+
+def _send_via_smtp(to_email: str, subject: str, html_content: str) -> None:
+    """Require certificate-verified TLS before authenticating or sending mail."""
+    message = EmailMessage()
+    message["From"] = settings.noreply_email
+    message["To"] = to_email
+    message["Subject"] = subject
+    message.set_content("Please view the HTML version of this message.")
+    message.add_alternative(html_content, subtype="html")
+    context = ssl.create_default_context()
+    options = {"host": settings.smtp_host, "port": settings.smtp_port, "timeout": settings.smtp_timeout}
+    if settings.smtp_security == "tls":
+        connection = smtplib.SMTP_SSL(**options, context=context)
+    else:
+        connection = smtplib.SMTP(**options)
+    with connection as client:
+        if settings.smtp_security == "starttls":
+            client.ehlo()
+            client.starttls(context=context)
+            client.ehlo()
+        if settings.smtp_username:
+            client.login(settings.smtp_username, settings.smtp_password)
+        client.send_message(message)
+
+
+async def send_transactional_email(to_email: str, subject: str, html_content: str) -> None:
+    """Deliver off the event loop; caller handles delivery failure."""
+    backend = email_backend()
+    if backend == "smtp":
+        await asyncio.to_thread(_send_via_smtp, to_email, subject, html_content)
+    elif backend == "sendgrid" and settings.sendgrid_api_key:
         await asyncio.to_thread(
-            _send_via_sendgrid,
-            sendgrid_key,
+            _send_via_sendgrid, settings.sendgrid_api_key, to_email, subject, html_content
+        )
+    else:
+        raise RuntimeError("Email delivery is not configured")
+
+
+async def send_password_reset_email(to_email: str, reset_url: str) -> bool:
+    """Return True on delivery; never expose recipients, URLs or provider errors."""
+    if not email_enabled():
+        logger.warning("Email not configured - cannot send password reset email")
+        return False
+    try:
+        await send_transactional_email(
             to_email,
             f"Reset your {settings.app_display_name} password",
             build_password_reset_html(reset_url),
         )
         logger.info("Password reset email sent")
         return True
-    except Exception as e:  # Intentional broad catch - delivery must never raise
-        # SendGrid's client raises python_http_client exceptions (and urllib
-        # errors) that share no base class narrower than Exception. Log only
-        # the exception type: the message can echo the recipient address or the request body.
+    except Exception as e:
         logger.error("Failed to send password reset email: %s", type(e).__name__)
         return False

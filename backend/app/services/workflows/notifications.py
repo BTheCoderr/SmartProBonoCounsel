@@ -2,7 +2,7 @@
 
 Events: ``completed``, ``failed``, ``awaiting_approval`` (sent to the
 approvers as well as the runner) and ``rejected``. Sending is off unless
-``WORKFLOW_NOTIFICATIONS`` is on and a SendGrid key is configured; each user
+``WORKFLOW_NOTIFICATIONS`` is on and email delivery is configured; each user
 may opt out in Settings (``workflow_email_notifications``). The mail names
 the workflow, the run, its status, the failed step and its error, and links
 to the run; it never carries document text or step outputs. A delivery
@@ -11,7 +11,6 @@ failure is logged at warning level and never affects the run.
 
 from __future__ import annotations
 
-import asyncio
 import html
 import logging
 from typing import Any
@@ -22,7 +21,7 @@ from app.config import settings
 from app.database import AsyncSessionLocal
 from app.models.auth import User
 from app.models.workflows import Workflow, WorkflowRun
-from app.services.email import _send_via_sendgrid
+from app.services.email import email_enabled, send_transactional_email
 from app.services.user_settings import load_user_settings
 
 logger = logging.getLogger(__name__)
@@ -38,9 +37,7 @@ _SUBJECTS = {
 
 
 def enabled() -> bool:
-    return bool(settings.workflow_notifications) and bool(
-        getattr(settings, "sendgrid_api_key", None)
-    )
+    return bool(settings.workflow_notifications) and email_enabled()
 
 
 def run_url(workflow_id: str, run_id: str) -> str:
@@ -108,8 +105,7 @@ async def _recipients(user_ids: list[str]) -> list[tuple[str, str]]:
 
 async def _deliver(to_email: str, subject: str, html_content: str) -> None:
     """One send, off the event loop. Raises on failure; the caller logs."""
-    key = str(getattr(settings, "sendgrid_api_key", "") or "")
-    await asyncio.to_thread(_send_via_sendgrid, key, to_email, subject, html_content)
+    await send_transactional_email(to_email, subject, html_content)
 
 
 async def notify_run_event(

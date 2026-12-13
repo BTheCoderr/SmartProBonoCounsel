@@ -3,7 +3,7 @@
 import logging
 import os
 import secrets
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -143,8 +143,15 @@ class Settings(BaseSettings):
     # Move old ENCRYPTION_SALT here when rotating to a new salt
     encryption_salt_previous: str = ""
 
-    # Email service (SendGrid)
+    # Transactional mail: auto preserves existing SendGrid configurations.
+    email_backend: Literal["auto", "disabled", "sendgrid", "smtp"] = "auto"
     sendgrid_api_key: str | None = None
+    smtp_host: str = ""
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_security: Literal["starttls", "tls"] = "starttls"
+    smtp_timeout: float = Field(default=15, gt=0, le=60)
 
     # Redis for session/token management (required for production)
     redis_url: str | None = None  # e.g., redis://localhost:6379/0
@@ -325,6 +332,16 @@ class Settings(BaseSettings):
                 "SECURITY ERROR: AUDIT_HMAC_KEY must be at least 32 characters. "
                 "Generate one with: openssl rand -hex 32"
             )
+
+        if self.email_backend == "smtp":
+            if not self.smtp_host.strip():
+                raise ValueError("SMTP_HOST is required when EMAIL_BACKEND=smtp")
+            if bool(self.smtp_username) != bool(self.smtp_password):
+                raise ValueError("SMTP_USERNAME and SMTP_PASSWORD must be configured together")
+            if not self.noreply_email or self.noreply_email == "noreply@casecite.com":
+                raise ValueError("Set NOREPLY_EMAIL to your verified SMTP sender")
+        if self.email_backend == "sendgrid" and not self.sendgrid_api_key:
+            raise ValueError("SENDGRID_API_KEY is required when EMAIL_BACKEND=sendgrid")
 
         if self.sendgrid_api_key and self.noreply_email == "noreply@casecite.com":
             logger.warning(
