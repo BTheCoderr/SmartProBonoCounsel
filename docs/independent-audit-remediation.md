@@ -11,7 +11,7 @@ Scope: Claude audited fb53570; Gemini used a mixed older local checkout and runt
 | M-01 / SEC-03 / L-02 | Public registration stays disabled until email ownership verified and invitation behavior tested. |
 | M-02 / SEC-01 | Added throttling to expensive endpoints. Atomic provider spending limits, embedding metering and shared-key policy remain open. |
 | M-03 / A-05 | Redline and contract analyzer untrusted text boundaries implemented. Audit remaining interpolations and adversarial model behavior. |
-| M-04 / M-06 / SEC-07 | Account lockout abuse, SMTP, reset token lifecycle remain open. |
+| M-04 / M-06 / SEC-07 | TLS SMTP transport and fail-closed single-use password reset storage implemented; delivery and regression verification pending. Account lockout abuse remains open. |
 | M-05 / LIC-01/02/03/05 | Preserve attribution, verify modification notices, image and asset distribution rights. Word NOTICE generator already includes production lock. |
 | LIC-4 | Earlier CI generated and uploaded image SBOM; latest evidence pending. |
 | L-01/03/04/05/06/07/08 | Image reproducibility, scope helpers, obsolete import workflow, TRACE, backup authentication, extraction caching and remaining branding require review. |

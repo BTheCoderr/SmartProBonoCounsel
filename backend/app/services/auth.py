@@ -13,6 +13,7 @@ Supports:
 import asyncio
 import json
 import logging
+import threading
 import time
 from datetime import UTC, datetime, timedelta
 from enum import Enum
@@ -839,97 +840,100 @@ def require_roles(*roles: UserRole):
 
 
 class PasswordResetService:
-    """Handles password reset tokens and validation."""
+    """Hashed, short-lived reset tokens. Production never falls back to memory."""
+
+    _MAX_DEV_TOKENS = 1000
+    _REDIS_ERRORS = (RedisError, ConnectionError, TimeoutError, OSError, RuntimeError)
 
     def __init__(self):
-        self._reset_tokens = {}  # In-memory fallback
+        self._reset_tokens = {}
+        self._reset_lock = threading.Lock()
 
     @staticmethod
     def _hash_token(token: str) -> str:
-        """Hash a reset token before using as a storage key.
-
-        The raw token is only sent via email; storage only holds the hash.
-        """
+        """The raw token is only sent via email; storage holds the hash."""
         import hashlib
 
         return hashlib.sha256(token.encode()).hexdigest()
 
+    @staticmethod
+    def _unavailable():
+        return HTTPException(status_code=503, detail="Password recovery temporarily unavailable")
+
     def generate_reset_token(self, email: str) -> str:
-        """Generate a password reset token for an email."""
         import secrets
-        from datetime import timedelta
 
         token = secrets.token_urlsafe(32)
         token_hash = self._hash_token(token)
-        expires_at = datetime.now(UTC) + timedelta(hours=1)
-
+        now = datetime.now(UTC)
         data = {
             "email": email.lower(),
-            "expires_at": expires_at.isoformat(),
+            "expires_at": (now + timedelta(hours=1)).isoformat(),
         }
-
-        redis_client = get_redis()
-        if redis_client:
+        redis_client = get_redis() if settings.debug else require_redis()
+        if redis_client is not None:
             try:
-                import json
-
-                redis_client.setex(
-                    f"password_reset:{token_hash}",
-                    3600,  # 1 hour TTL
-                    json.dumps(data),
-                )
+                redis_client.setex(f"password_reset:{token_hash}", 3600, json.dumps(data))
                 return token
-            except (ConnectionError, TimeoutError, OSError, RuntimeError) as e:
-                logger.warning(f"Redis store failed: {e}")
-
-        # In-memory fallback
-        self._reset_tokens[token_hash] = data
+            except self._REDIS_ERRORS:
+                if not settings.debug:
+                    raise self._unavailable() from None
+        if not settings.debug:
+            raise self._unavailable()
+        with self._reset_lock:
+            expired = [
+                key for key, value in self._reset_tokens.items()
+                if datetime.fromisoformat(value["expires_at"]) <= now
+            ]
+            for key in expired:
+                del self._reset_tokens[key]
+            while len(self._reset_tokens) >= self._MAX_DEV_TOKENS:
+                del self._reset_tokens[next(iter(self._reset_tokens))]
+            self._reset_tokens[token_hash] = data
         return token
 
-    def verify_reset_token(self, token: str) -> str | None:
-        """Verify a reset token and return the email if valid."""
-        import json
-
+    def _read(self, token: str, *, consume: bool) -> str | None:
         token_hash = self._hash_token(token)
-
-        redis_client = get_redis()
-        if redis_client:
+        key = f"password_reset:{token_hash}"
+        redis_client = get_redis() if settings.debug else require_redis()
+        if redis_client is not None:
             try:
-                data_str = redis_client.get(f"password_reset:{token_hash}")
-                if data_str:
-                    data = json.loads(data_str)
-                    expires_at = datetime.fromisoformat(data["expires_at"])
-                    if expires_at > datetime.now(UTC):
+                raw = redis_client.getdel(key) if consume else redis_client.get(key)
+                if raw:
+                    data = json.loads(raw)
+                    if datetime.fromisoformat(data["expires_at"]) > datetime.now(UTC):
                         return data["email"]
-                    # Token expired, delete it
-                    redis_client.delete(f"password_reset:{token_hash}")
-                return None
-            except (ConnectionError, TimeoutError, OSError, RuntimeError) as e:
-                logger.warning(f"Redis verify failed: {e}")
-
-        # In-memory fallback
-        data = self._reset_tokens.get(token_hash)
-        if data:
-            expires_at = datetime.fromisoformat(data["expires_at"])
-            if expires_at > datetime.now(UTC):
+                    return None
+                if not settings.debug:
+                    return None
+            except self._REDIS_ERRORS:
+                if not settings.debug:
+                    raise self._unavailable() from None
+        if not settings.debug:
+            if redis_client is None:
+                raise self._unavailable()
+            return None
+        with self._reset_lock:
+            data = (
+                self._reset_tokens.pop(token_hash, None)
+                if consume else self._reset_tokens.get(token_hash)
+            )
+            if data and datetime.fromisoformat(data["expires_at"]) > datetime.now(UTC):
                 return data["email"]
-            # Token expired, delete it
-            del self._reset_tokens[token_hash]
-        return None
+            self._reset_tokens.pop(token_hash, None)
+            return None
+
+    def verify_reset_token(self, token: str) -> str | None:
+        """Read without spending the token (for the reset form)."""
+        return self._read(token, consume=False)
+
+    def consume_reset_token(self, token: str) -> str | None:
+        """Atomically spend a token before changing a password."""
+        return self._read(token, consume=True)
 
     def invalidate_token(self, token: str):
-        """Invalidate a used reset token."""
-        token_hash = self._hash_token(token)
-
-        redis_client = get_redis()
-        if redis_client:
-            try:
-                redis_client.delete(f"password_reset:{token_hash}")
-            except (RedisError, ConnectionError, OSError):
-                pass
-
-        if token_hash in self._reset_tokens:
-            del self._reset_tokens[token_hash]
+        """Invalidate a reset token; never silently ignore a production outage."""
+        self.consume_reset_token(token)
 
 
 password_reset_service = PasswordResetService()

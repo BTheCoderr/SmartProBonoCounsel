@@ -560,6 +560,49 @@ class TestVerifyTotpOnce:
         assert mfa_service.verify_totp_once("u-once-4", secret, code) is True
 
 
+class TestResetTokenStorage:
+    def test_dev_token_is_single_use(self):
+        from app.services.auth import PasswordResetService
+
+        service = PasswordResetService()
+        with (
+            patch("app.services.auth.settings.debug", True),
+            patch("app.services.auth.get_redis", return_value=None),
+        ):
+            token = service.generate_reset_token("user@example.test")
+            assert service.verify_reset_token(token) == "user@example.test"
+            assert service.consume_reset_token(token) == "user@example.test"
+            assert service.consume_reset_token(token) is None
+
+    @pytest.mark.parametrize("outage", ["missing", "error"])
+    def test_production_reset_storage_fails_closed(self, outage):
+        from fastapi import HTTPException
+
+        from app.redis_utils import RedisError
+        from app.services.auth import PasswordResetService
+
+        service = PasswordResetService()
+        redis = MagicMock()
+        for method in ("setex", "get", "getdel"):
+            getattr(redis, method).side_effect = RedisError("offline")
+        with (
+            patch("app.services.auth.settings.debug", False),
+            patch(
+                "app.services.auth.require_redis",
+                return_value=None if outage == "missing" else redis,
+            ),
+        ):
+            for op in (
+                service.generate_reset_token,
+                service.verify_reset_token,
+                service.consume_reset_token,
+            ):
+                with pytest.raises(HTTPException) as exc:
+                    op("test")
+                assert exc.value.status_code == 503
+        assert not service._reset_tokens
+
+
 class TestPasswordResetForSsoAccounts:
     def test_forgot_password_issues_no_token_for_sso_only_account(self, client, users):
         _uid, email = users.create(password_hash=None)

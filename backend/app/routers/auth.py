@@ -1181,7 +1181,12 @@ async def forgot_password(
         return {"message": _RESET_REQUESTED_MESSAGE}
 
     # Generate reset token only for resettable accounts (prevents token-storage DoS)
-    token = password_reset_service.generate_reset_token(email)
+    try:
+        token = password_reset_service.generate_reset_token(email)
+    except HTTPException:
+        # Keep the public response identical for known and unknown accounts.
+        logger.warning("Password recovery storage unavailable")
+        return {"message": _RESET_REQUESTED_MESSAGE}
     reset_url = f"{base_url}/reset-password?token={token}"
 
     background_tasks.add_task(_deliver_reset_link, email, reset_url)
@@ -1247,6 +1252,9 @@ async def reset_password(
             )
             raise BadRequestError("Invalid or expired reset token")
 
+        if password_reset_service.consume_reset_token(body.token) != email:
+            raise BadRequestError("Invalid or expired reset token")
+
         user.password_hash = password_hash
         user.password_changed_at = datetime.now(UTC).replace(tzinfo=None)
         user.must_change_password = False
@@ -1257,9 +1265,6 @@ async def reset_password(
         # get_current_user / refresh, but clearing sessions keeps state tidy
         # and covers the current worker immediately.
         auth_service.revoke_user_sessions(user.id)
-
-        # Invalidate the token
-        password_reset_service.invalidate_token(body.token)
 
         # The owner of the mailbox has proven control: lift any login lockout.
         account_lockout.clear_account_lockout(email)
