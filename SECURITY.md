@@ -318,3 +318,15 @@ trust bundles. The change does not restrict operator-configured local model
 endpoints or establish SSRF coverage of every outbound request path. The
 transport helper has isolated regression coverage; full picker and live
 TLS integration remain required.
+
+### Device sign-in failure handling
+
+Production device-code sign-in now requires Redis. Redis command failures
+return service unavailable instead of silently writing or consuming local
+grants. A single Redis script compares both the device state and user-code
+mapping before creating, updating or consuming a grant; an approval is
+returned only after successful consumption. Debug-only in-memory grants
+use a lock and compare-and-set. This is not a complete Redis audit:
+session-list and revocation-write durability still need review, and the
+script requires a live Redis regression (standalone Redis, as bundled;
+Redis Cluster cross-slot behavior is not supported by this implementation).
