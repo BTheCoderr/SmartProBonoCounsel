@@ -288,19 +288,34 @@ class DatabaseRegistryStore:
         documents: dict[str, Document],
         changed: dict[str, Document],
         removed: set[str],
+        *,
+        expected: dict[str, str] | None = None,
     ) -> None:
-        """Upsert the changed rows and delete the removed ones, in one
-        transaction, and bump the shared version. Raises on failure."""
+        """Save a write set atomically, comparing the caller's loaded snapshot.
+
+        The legacy no-snapshot form is retained for trusted import and
+        compatibility callers. The running DocumentService supplies expected.
+        """
         from sqlalchemy import delete
 
         from app.models.registry import DocumentRegistryRow
 
         if not changed and not removed:
             return
+        if set(changed) & removed or any(doc.id != doc_id for doc_id, doc in changed.items()):
+            raise ValueError("Invalid registry write set")
         now = datetime.now(UTC).replace(tzinfo=None)
         with self._sessions() as db:
+            locked = None
+            if expected is not None:
+                from app.services.registry_concurrency import lock_expected_rows
+
+                locked = lock_expected_rows(
+                    db, DocumentRegistryRow, expected, set(changed) | removed,
+                    lambda row: document_json(Document(**row.data)),
+                )
             for doc_id, doc in changed.items():
-                row = db.get(DocumentRegistryRow, doc_id)
+                row = locked[doc_id] if locked is not None else db.get(DocumentRegistryRow, doc_id)
                 payload = doc.model_dump(mode="json")
                 if row is None:
                     db.add(
@@ -420,7 +435,7 @@ def import_json_into_database(
         return result
     documents = json_store.load_documents() if has_index else {}
     folders = json_store.load_folders() if has_folders else {}
-    db_store.save_documents(documents, dict(documents), set())
+    db_store.save_documents(documents, dict(documents), set(), expected={})
     if folders:
         db_store.save_folders(folders)
     stamp = time.strftime("%Y%m%d-%H%M%S")

@@ -269,3 +269,15 @@ ethical walls in the same SQL statement, treating the request's matter list
 as an upper bound. This is still application-enforced SQL authorization, not
 a forced RLS policy on document_registry. SQLite retains application-level
 membership checks, and legacy cache mutation and maintenance paths remain.
+
+### Cached registry write conflicts
+
+The running database-backed DocumentService now submits its original loaded
+snapshot with bulk writes. Existing PostgreSQL rows are locked in ID order;
+SQLite uses BEGIN IMMEDIATE before comparison. A stale write, deletion or
+attempted recreation of a deleted row refuses the entire transaction.
+Uncommitted local edits are preserved for caller reconciliation, not silently
+applied over newer records. The trusted legacy store interface without an
+expected snapshot remains for compatibility; this does not establish full
+document RLS or serialize external file/vector side effects. PostgreSQL and
+complete application integration tests remain required.

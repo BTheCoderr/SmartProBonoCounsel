@@ -213,16 +213,23 @@ class DocumentService:
             if doc_id in fresh:
                 if dirty:
                     merged[doc_id] = local
-                    snapshot[doc_id] = self._snapshot.get(doc_id, "")
+                    if doc_id in self._snapshot:
+                        snapshot[doc_id] = self._snapshot[doc_id]
                 else:
                     merged[doc_id] = fresh[doc_id]
                     snapshot[doc_id] = document_json(fresh[doc_id])
             elif dirty:
                 merged[doc_id] = local
-                snapshot[doc_id] = self._snapshot.get(doc_id, "")
+                if doc_id in self._snapshot:
+                    snapshot[doc_id] = self._snapshot[doc_id]
             # else: deleted by another process and untouched here — dropped
         for doc_id, doc in fresh.items():
             if doc_id not in merged:
+                if doc_id in self._snapshot and doc_id not in self._documents:
+                    # Preserve a pending local deletion and its original
+                    # expected state; a concurrent edit must not be erased.
+                    snapshot[doc_id] = self._snapshot[doc_id]
+                    continue
                 merged[doc_id] = doc
                 snapshot[doc_id] = document_json(doc)
         self._documents = merged
@@ -347,7 +354,12 @@ class DocumentService:
         }
         removed = set(self._snapshot) - set(current)
         try:
-            self._store.save_documents(self._documents, changed, removed)
+            if isinstance(self._store, DatabaseRegistryStore):
+                self._store.save_documents(
+                    self._documents, changed, removed, expected=self._snapshot
+                )
+            else:
+                self._store.save_documents(self._documents, changed, removed)
         except Exception as e:  # file system or database errors alike
             logger.error(f"Error saving document index: {e}")
             raise RegistryWriteError() from e

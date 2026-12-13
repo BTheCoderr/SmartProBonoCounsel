@@ -176,9 +176,11 @@ def test_a_refresh_keeps_an_unsaved_local_change(sessions, tmp_path):
     assert "b" not in docs  # deleted elsewhere, untouched here: gone
     assert docs["a"].status == DocumentStatus.FAILED  # the unsaved local edit survives
     assert docs["a"].chunk_count == 3  # ...and is not overwritten by the other change
-    two._save_index()  # now persisted: the local version wins for "a"
+    with pytest.raises(RegistryWriteError):
+        two._save_index()
     one._last_version_check = 0.0
-    assert one.documents["a"].status == DocumentStatus.FAILED
+    assert one.documents["a"].status == DocumentStatus.INDEXED
+    assert one.documents["a"].chunk_count == 99
 
 
 def test_a_failed_database_write_is_a_registry_write_error(sessions, tmp_path):
@@ -415,3 +417,33 @@ def test_document_id_filter_is_explicit(sessions):
     assert [doc.id for doc in store.load_visible_documents("alice", document_ids=["b"])] == ["b"]
     with pytest.raises(ValueError, match="one document ID filter"):
         store.load_visible_documents("alice", document_id="a", document_ids=["b"])
+
+
+def test_cached_deletion_cannot_erase_a_concurrent_edit(sessions, tmp_path):
+    one = _service(sessions, tmp_path)
+    one.documents["a"] = _doc("a")
+    one._save_index()
+    two = _service(sessions, tmp_path)
+    two.documents.pop("a")
+    one.documents["a"].chunk_count = 42
+    one._save_index()
+    two._last_version_check = 0.0
+    assert "a" not in two.documents
+    with pytest.raises(RegistryWriteError):
+        two._save_index()
+    assert one._store.load_documents()["a"].chunk_count == 42
+
+
+def test_cached_edit_cannot_resurrect_deleted_record(sessions, tmp_path):
+    one = _service(sessions, tmp_path)
+    one.documents["a"] = _doc("a")
+    one._save_index()
+    two = _service(sessions, tmp_path)
+    two.documents["a"].chunk_count = 42
+    one.documents.pop("a")
+    one._save_index()
+    two._last_version_check = 0.0
+    assert "a" in two.documents
+    with pytest.raises(RegistryWriteError):
+        two._save_index()
+    assert one._store.load_documents() == {}
