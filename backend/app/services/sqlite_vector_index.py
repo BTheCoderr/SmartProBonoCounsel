@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from app.services.lexical_index import build_match_query, compile_filter
+from app.services.vector_codec import decode_embedding, encode_embedding
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS collections (
@@ -228,7 +229,7 @@ class SQLiteVectorIndex:
                     matter,
                     chunk["text"],
                     json.dumps(metadata, allow_nan=False),
-                    json.dumps(vector, allow_nan=False),
+                    encode_embedding(vector),
                 )
             )
         if not rows:
@@ -290,9 +291,7 @@ class SQLiteVectorIndex:
 
             def scored():
                 for row in cursor:
-                    stored = _vector(json.loads(row["embedding"]))
-                    if len(stored) != len(unit):
-                        raise ValueError("Corrupt stored embedding dimensions")
+                    stored = decode_embedding(row["embedding"], len(unit))
                     size = math.hypot(*stored)
                     similarity = (
                         math.fsum(a * (b / size) for a, b in zip(unit, stored, strict=True))
@@ -420,7 +419,7 @@ class SQLiteVectorIndex:
                     (collection, chunk_id),
                 ).fetchone()
                 if row is not None:
-                    out[chunk_id] = _vector(json.loads(row["embedding"]))
+                    out[chunk_id] = decode_embedding(row["embedding"])
             return out
 
     def delete_ids(self, collection: str, ids: list[str]) -> None:

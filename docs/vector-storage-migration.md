@@ -37,3 +37,15 @@ Test authenticated search and keyword retrieval, shared matter permissions, revo
 Do not switch production until full application regression and backup/restore validation pass. Never restore the old vector store independently of the matching application database and documents after writes resume. For rollback, stop writers and restore the entire consistent pre-cutover snapshot; reconcile any post-cutover changes before reopening service. Legacy vectors are not automatically synchronized after cutover.
 
 The original Docker/Compose defaults, committed requirements and legacy test fixtures still require changes and review. A successful isolated migration or dependency audit is not a release approval.
+
+### Binary embedding storage (audit H-01)
+
+New SQLite chunks store lossless float64 little-endian BLOBs with a format marker.
+Existing JSON rows remain readable; no startup rewrite or automatic deletion occurs.
+The offline Chroma importer verifies either representation. Old releases cannot read
+new binary rows: retain the original index backup before upgrading; never point an
+older binary at the upgraded file. Existing JSON rows only gain the storage benefit
+when rebuilt in a new index from a verified backup or original documents.
+
+Exact search still scans the authorized tenant's candidates. This change is an
+interim mitigation, not an indexed pgvector implementation or a resolution of H-03.

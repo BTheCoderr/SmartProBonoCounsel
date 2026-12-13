@@ -4,9 +4,9 @@ name: CI/CD Pipeline
 
 on:
   pull_request:
-    branches: [main, integration/groq-courtlistener]
+    branches: [main, integration/groq-courtlistener, fix/local-vector-storage]
   push:
-    branches: [fix/local-vector-storage]
+    branches: [fix/local-vector-storage, fix/audit-registry-isolation, feat/verified-registration-beta]
   workflow_dispatch:
 
 # Review-only CI: no registry login, image push, release creation or deployment.

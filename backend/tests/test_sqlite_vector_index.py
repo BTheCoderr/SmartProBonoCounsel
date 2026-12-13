@@ -1,4 +1,5 @@
 """Real file-backed storage tests; run without Chroma or provider credentials."""
+import json
 import sqlite3
 import tempfile
 import unittest
@@ -182,6 +183,29 @@ class SQLiteVectorIndexTests(unittest.TestCase):
         for name in ("model-a", "model-b"):
             self.assertFalse(self.store.has_document(name, "doc-shared"))
             self.assertNotIn("shared", self.store.embeddings(name, ["shared"]))
+
+    def test_binary_and_legacy_json_embeddings_are_compatible(self):
+        self.store.add("model-a", [chunk("legacy", "alice", "doc-old", [0, 1])])
+        with sqlite3.connect(self.path) as db:
+            db.execute(
+                "UPDATE chunks SET embedding=? WHERE chunk_id=?",
+                (json.dumps([0, 1]), "legacy"),
+            )
+            types = dict(db.execute("SELECT chunk_id, typeof(embedding) FROM chunks"))
+        self.assertEqual(types["a"], "blob")
+        self.assertEqual(types["legacy"], "text")
+        reopened = SQLiteVectorIndex(self.path)
+        hits = reopened.search("model-a", [0, 1], {"user_id": "alice"})
+        self.assertEqual([hit["id"] for hit in hits], ["legacy", "a"])
+        self.assertEqual(reopened.embeddings("model-a", ["legacy", "a"]), {
+            "legacy": [0, 1], "a": [1, 0],
+        })
+
+    def test_corrupt_binary_embedding_fails_closed(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE chunks SET embedding=? WHERE chunk_id=?", (b"bad", "a"))
+        with self.assertRaises(ValueError):
+            self.store.search("model-a", [1, 0], {"user_id": "alice"})
 
     def test_embeddings_and_dimensions(self):
         self.assertEqual(self.store.dimensions("model-a"), 2)

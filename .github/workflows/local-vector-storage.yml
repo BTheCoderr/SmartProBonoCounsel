@@ -1,9 +1,9 @@
 name: Local vector storage verification
 on:
   push:
-    branches: [fix/local-vector-storage]
+    branches: [fix/local-vector-storage, fix/audit-registry-isolation, feat/verified-registration-beta]
   pull_request:
-    branches: [integration/groq-courtlistener]
+    branches: [integration/groq-courtlistener, fix/local-vector-storage]
 permissions:
   contents: read
 jobs:
