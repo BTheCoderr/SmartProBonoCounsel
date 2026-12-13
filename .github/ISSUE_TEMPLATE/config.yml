@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability privately
+    url: https://github.com/BTheCoderr/SmartProBonoCounsel/blob/main/SECURITY.md
+    about: Never post security vulnerabilities or client data in public issues.
+  - name: Deployment and project support
+    url: https://github.com/BTheCoderr/SmartProBonoCounsel/blob/main/SUPPORT.md
+    about: Read the setup guide or contact the maintainer.
