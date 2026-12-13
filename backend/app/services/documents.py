@@ -168,7 +168,10 @@ class DocumentService:
             else JsonRegistryStore(settings.upload_dir)
         )
         db_store = DatabaseRegistryStore()
-        summary = import_json_into_database(json_store, db_store)
+        from app.rls import bypassed
+
+        with bypassed("startup: import legacy document registry and folders"):
+            summary = import_json_into_database(json_store, db_store)
         self._store = db_store
         self._load_index(replace=True)
         self._load_folders()
@@ -364,7 +367,10 @@ class DocumentService:
         return os.path.join(settings.upload_dir, "folders.json")
 
     def _load_folders(self):
-        """Load the per-user folder lists from the store."""
+        """Load legacy JSON folders; shared-store reads are scoped per owner."""
+        if isinstance(self._store, DatabaseRegistryStore):
+            self.folders = {}
+            return
         try:
             self.folders = self._store.load_folders()
         except Exception as e:  # noqa: BLE001 - folders are a convenience, never fatal
@@ -406,7 +412,8 @@ class DocumentService:
 
     def list_folders(self, user_id: str) -> list[str]:
         """List the user's explicit folders (sorted)."""
-        self._refresh_user_folders(user_id)
+        if isinstance(getattr(self, "_store", None), DatabaseRegistryStore):
+            return sorted(self._store.load_user_folders(user_id))
         return sorted(self.folders.get(user_id, []))
 
     def create_folder(self, user_id: str, name: str) -> str:

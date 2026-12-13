@@ -8,9 +8,10 @@ document's full JSON, one row per user's folder list, and a version counter
 every process checks so a change made by one worker is seen by the others
 (see ``app/services/registry_store.py``).
 
-The rows are not row-level-secured: the document service reads the whole
-registry into memory and enforces access itself, as it always has, and every
-query here runs unscoped at startup or from service code.
+The document registry is not yet row-level-secured: the document service
+reads the whole registry into memory and enforces access itself. Folder rows
+are owner-scoped by PostgreSQL RLS (migration 030); normal folder operations
+read the requested owner directly rather than loading the whole table.
 """
 
 from datetime import datetime

@@ -81,9 +81,11 @@ network, disk encryption, backups and the firm's own policies. No SOC 2, ISO
   has no user set sees nothing, so a code path that forgets to say who is
   asking gets no rows rather than all of them. For the tables with forced policies, a query that forgets its user filter
   remains subject to those policies. This database fence does not cover
-  `document_registry`, `document_folders`, matters, memberships, ethical walls,
+  `document_registry`, matters, memberships, ethical walls,
   users, usage events or audit logs. Local vector chunks also have no PostgreSQL
-  RLS. These paths rely on application authorization and tenant-scoped retrieval;
+  RLS. Folder rows have an owner-only forced policy (migration 030); folder
+  reads do not use a global database cache. The remaining unfenced paths rely
+  on application authorization and tenant-scoped retrieval;
   extending the database fence is an open release-hardening task. PostgreSQL exempts superusers from RLS, so in
   production the app refuses to start unless its database role has the
   fence in force. SQLite has no RLS.

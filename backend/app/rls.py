@@ -239,6 +239,7 @@ OWNED_TABLES: tuple[tuple[str, str, str | None], ...] = (
     ("deep_research_runs", "owner_id", "matter_id"),
     ("workspace_sessions", "user_id", "matter_id"),
     ("patent_workspaces", "owner_id", "matter_id"),
+    ("document_folders", "user_id", None),
 )
 # (table, parent table, key column) — visible when the parent row is.
 CHILD_TABLES: tuple[tuple[str, str, str], ...] = (
