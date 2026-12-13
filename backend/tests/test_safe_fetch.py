@@ -317,3 +317,54 @@ class TestRedirectCredentials:
             routes, "https://api.box.com/a", {"Authorization": "Bearer secret"}
         )
         assert "authorization" not in seen[1].headers
+
+
+@pytest.mark.asyncio
+async def test_redirect_to_another_host_on_same_ip_gets_fresh_client():
+    seen = []
+    clients = []
+    real_client = httpx.AsyncClient
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.headers["host"] == "api.box.com":
+            return httpx.Response(
+                302,
+                headers={
+                    "location": "https://dl.boxcloud.com/file",
+                    "set-cookie": "session=private; Path=/",
+                },
+            )
+        return httpx.Response(200, content=b"file")
+
+    def factory(*args, **kwargs):
+        assert kwargs["trust_env"] is False
+        kwargs["transport"] = httpx.MockTransport(handler)
+        client = real_client(*args, **kwargs)
+        clients.append(client)
+        return client
+
+    with (
+        patch("app.utils.safe_fetch.httpx.AsyncClient", side_effect=factory),
+        patch("app.utils.safe_fetch._resolve_host", new=AsyncMock(return_value=[PUBLIC])),
+    ):
+        assert await safe_download(
+            "https://api.box.com/file",
+            headers={"Authorization": "Bearer secret"},
+            max_bytes=16,
+            allowed_hosts=("box.com", "boxcloud.com"),
+        ) == b"file"
+    assert len(clients) == 2 and clients[0] is not clients[1]
+    assert all(request.url.host == PUBLIC for request in seen)
+    assert seen[1].extensions["sni_hostname"] == "dl.boxcloud.com"
+    assert "authorization" not in seen[1].headers
+    assert "cookie" not in seen[1].headers
+
+
+@pytest.mark.asyncio
+async def test_carrier_grade_nat_resolution_is_refused():
+    with (
+        patch("app.utils.safe_fetch._resolve_host", new=AsyncMock(return_value=["100.64.0.1"])),
+        pytest.raises(UnsafeURLError),
+    ):
+        await assert_public_url("https://api.box.com/file", ("box.com",))

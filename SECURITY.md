@@ -81,9 +81,11 @@ network, disk encryption, backups and the firm's own policies. No SOC 2, ISO
   has no user set sees nothing, so a code path that forgets to say who is
   asking gets no rows rather than all of them. For the tables with forced policies, a query that forgets its user filter
   remains subject to those policies. This database fence does not cover
-  `document_registry`, `document_folders`, matters, memberships, ethical walls,
+  `document_registry`, matters, memberships, ethical walls,
   users, usage events or audit logs. Local vector chunks also have no PostgreSQL
-  RLS. These paths rely on application authorization and tenant-scoped retrieval;
+  RLS. Folder rows have an owner-only forced policy (migration 030); folder
+  reads do not use a global database cache. The remaining unfenced paths rely
+  on application authorization and tenant-scoped retrieval;
   extending the database fence is an open release-hardening task. PostgreSQL exempts superusers from RLS, so in
   production the app refuses to start unless its database role has the
   fence in force. SQLite has no RLS.
@@ -203,3 +205,139 @@ Per client IP, resolved through `TRUSTED_PROXIES`:
   built image. Dependabot opens update PRs weekly.
 - Advisories that are knowingly accepted are listed, with the reason, in the
   `pip-audit` step of `.github/workflows/ci.yml` and in `.trivyignore`.
+
+### Document registry hardening (in progress)
+
+Document list, count, document filter and original-text retrieval read owner- or
+server-authorized matter-scoped database rows rather than the process-wide
+registry snapshot. The read queries run off the event loop and reject a mismatch
+between row ownership columns and the serialized document. These are application
+query constraints, not PostgreSQL RLS. Other reads, mutations, startup and
+maintenance still use the global registry; H-03 remains open until those paths
+are migrated and forced PostgreSQL policies are tested under a non-superuser.
+
+Upload insertion and status updates now target a single owner record, with an
+expected-state check and PostgreSQL row lock. A changed row or ambiguous
+failed insert is retained for reconciliation rather than destructively cleaned
+up. The existing global registry is still used by deletion, transfer, hold,
+reindex and other legacy mutation paths. This is not complete registry RLS.
+
+Database-backed user deletion and clear/purge paths now read only authorized
+records and remove the expected individual registry row. An unavailable vector
+service is a recorded deletion failure, not success. Derived-analysis cleanup
+uses an explicit logged bypass confined to the authorized document IDs so RLS
+cannot silently leave another collaborator's derived text behind. Operator retry
+and global maintenance remain legacy paths. The expected-state check does not
+serialize file/vector work against concurrent transfers or holds; that remains
+an open release blocker.
+
+Matter move admission now uses a fresh scoped record; database-backed moves
+reject stale records, holds and unavailable vector storage, and persist only
+the affected document. Ownership-transfer inventory uses scoped counts and
+refuses a transfer when its vector service is missing. A failure after vector
+retagging but before registry commit still requires manual reconciliation.
+Cross-store transaction/recovery, ownership-transfer writes and complete
+registry RLS remain open release blockers; do not treat these changes as an
+atomic transfer guarantee.
+
+**Temporary release containment:** database-backed document matter moves and
+ownership transfers with documents are refused before modifying vector tags,
+files or registry rows. No-op moves and transfers without documents remain
+available. This is a deliberate temporary loss of functionality on the draft
+branch, not transfer recovery. Do not release as a complete collaboration
+system until the cross-store recovery protocol and its crash tests exist.
+Shared registry, permission and legal-hold version counters use one atomic
+SQL upsert to avoid losing concurrent increments; legacy cache writes no
+longer acknowledge an unseen post-commit version. PostgreSQL concurrency
+and full-suite verification are still required.
+
+### PostgreSQL policy coverage probe
+
+The startup RLS probe now checks the role and the catalog of expected
+policies, including document folders and the transfer journal. A missing,
+disabled, unforced or unexpected policy is treated as unenforced. This
+structural probe does not prove policy expressions are correct, does not
+protect unfenced tables such as document_registry, and does not replace
+the non-superuser cross-tenant integration suite. Custom additional policies
+require review before using this draft; they are deliberately refused by
+the production enforcement gate.
+
+Document content, original-file and detail endpoints, batched document ID
+reads, and the document tree now use scoped database queries rather than
+the shared cache. On PostgreSQL shared reads recheck current membership and
+ethical walls in the same SQL statement, treating the request's matter list
+as an upper bound. This is still application-enforced SQL authorization, not
+a forced RLS policy on document_registry. SQLite retains application-level
+membership checks, and legacy cache mutation and maintenance paths remain.
+
+### Cached registry write conflicts
+
+The running database-backed DocumentService now submits its original loaded
+snapshot with bulk writes. Existing PostgreSQL rows are locked in ID order;
+SQLite uses BEGIN IMMEDIATE before comparison. A stale write, deletion or
+attempted recreation of a deleted row refuses the entire transaction.
+Uncommitted local edits are preserved for caller reconciliation, not silently
+applied over newer records. The trusted legacy store interface without an
+expected snapshot remains for compatibility; this does not establish full
+document RLS or serialize external file/vector side effects. PostgreSQL and
+complete application integration tests remain required.
+
+### Owner-scoped folder transactions
+
+Database-backed folder create, delete and document filing now serialize on the
+owner's folder row, and folder deletion updates affected owned document JSON
+and the version counter in the same transaction. Unrelated cached edits are
+not flushed. Folder HTTP handlers offload synchronous store access to a worker
+thread. These changes do not yet serialize all upload, deletion or transfer
+paths, or install RLS on document_registry. Full PostgreSQL integration and
+HTTP regression testing remain required.
+
+### PostgreSQL transport consistency
+
+The async engine, sync registry engine and Alembic online migrations now
+share an explicit transport policy. Verified connections require
+certificate and hostname verification, a trusted PEM bundle, and an
+explicit network hostname. libpq uses sslmode=verify-full and disables
+GSS encryption negotiation to require the configured TLS policy. An
+explicit internal-network exception remains; development without a
+TLS setting is unencrypted. Conflicting URL TLS parameters are refused.
+The isolated tests verify driver arguments and SSL context behavior;
+a real PostgreSQL valid/invalid-certificate connection test is still
+required before release.
+
+### Provider download transport hardening
+
+The existing safe_download path now requires globally routable unicast
+addresses (including explicit handling of IPv4-mapped IPv6 and rejection
+of scoped and transition IPv6 addresses). Each validated redirect hop uses
+a new HTTPX client; pinned IP origins cannot reuse a TLS connection or
+cookie jar across logical hostnames. Environment proxies and environment
+CA overrides are disabled for these provider downloads. This can affect
+installations that rely on corporate HTTP proxies or custom environment
+trust bundles. The change does not restrict operator-configured local model
+endpoints or establish SSRF coverage of every outbound request path. The
+transport helper has isolated regression coverage; full picker and live
+TLS integration remain required.
+
+### Device sign-in failure handling
+
+Production device-code sign-in now requires Redis. Redis command failures
+return service unavailable instead of silently writing or consuming local
+grants. A single Redis script compares both the device state and user-code
+mapping before creating, updating or consuming a grant; an approval is
+returned only after successful consumption. Debug-only in-memory grants
+use a lock and compare-and-set. This is not a complete Redis audit:
+session-list and revocation-write durability still need review, and the
+script requires a live Redis regression (standalone Redis, as bundled;
+Redis Cluster cross-slot behavior is not supported by this implementation).
+
+### Shared revocation write acknowledgement
+
+In production, explicit token revocation and deleted-account tombstones now
+require an acknowledged Redis write. Unavailable Redis returns HTTP 503
+instead of reporting that a local marker invalidated tokens across workers.
+Logout no longer suppresses refresh-token store outages; it revokes the
+refresh token before the access token. These checks do not make multiple
+revocations or session-list mutations atomic, and do not guarantee Redis
+persistence after an acknowledged write. Session-list concurrency,
+file-backed persistence failures and live Redis integration remain open.

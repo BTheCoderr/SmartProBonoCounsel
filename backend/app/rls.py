@@ -133,11 +133,11 @@ def install_rls_listener(engine: AsyncEngine) -> None:
 
 
 async def rls_status(session) -> dict[str, object]:
-    """Whether the database will actually enforce the policies for the role
-    the app connects as. PostgreSQL exempts superusers and roles with
-    BYPASSRLS from row-level security entirely, so an app running as the
-    image's default superuser has no second fence — the startup log and
-    /health say so. None of this applies to SQLite (``enforced`` is None).
+    """Check the role and catalog coverage of the expected RLS policies.
+
+    This is a structural check, not proof of predicate correctness. Live
+    tenant-isolation tests must still verify the policy expressions.
+    SQLite reports no database RLS support.
     """
     from sqlalchemy import text
 
@@ -153,12 +153,56 @@ async def rls_status(session) -> dict[str, object]:
     if row is None:
         return {"enforced": False, "role": None, "superuser": None, "bypass_rls": None}
     role, superuser, bypass = row
-    return {
+    status = {
         "enforced": not (superuser or bypass),
         "role": role,
         "superuser": bool(superuser),
         "bypass_rls": bool(bypass),
     }
+    if superuser or bypass:
+        return status
+
+    # A non-superuser role alone does not establish that any table is fenced.
+    # Inspect the actual relations resolved by the current search path.
+    # Refuse missing/disabled/unforced policies and unexpected additional
+    # policies rather than declaring a partially migrated schema healthy.
+    required = (*RLS_TABLES, "document_transfers")
+    result = await session.execute(
+        text(
+            """
+            SELECT required.name
+            FROM unnest(CAST(:tables AS text[])) AS required(name)
+            LEFT JOIN pg_catalog.pg_class c
+                ON c.oid = pg_catalog.to_regclass(required.name)
+            WHERE c.oid IS NULL
+               OR NOT c.relrowsecurity
+               OR NOT c.relforcerowsecurity
+               OR pg_catalog.row_security_active(c.oid) IS NOT TRUE
+               OR NOT EXISTS (
+                   SELECT 1 FROM pg_catalog.pg_policy p
+                   WHERE p.polrelid = c.oid
+                     AND p.polname = required.name || '_scope'
+                     AND p.polcmd = '*'
+                     AND p.polpermissive
+                     AND p.polroles = ARRAY[0]::oid[]
+                     AND p.polqual IS NOT NULL
+                     AND p.polwithcheck IS NOT NULL
+               )
+               OR EXISTS (
+                   SELECT 1 FROM pg_catalog.pg_policy p
+                   WHERE p.polrelid = c.oid
+                     AND p.polname <> required.name || '_scope'
+               )
+            ORDER BY required.name
+            """
+        ),
+        {"tables": list(required)},
+    )
+    incomplete = list(result.scalars())
+    if incomplete:
+        status["enforced"] = False
+        status["incomplete_policies"] = incomplete
+    return status
 
 
 class RLSNotEnforcedError(RuntimeError):
@@ -185,6 +229,13 @@ def enforcement_problem(
         detail = f"database role {status.get('role')!r} is a superuser"
     elif status.get("bypass_rls"):
         detail = f"database role {status.get('role')!r} has BYPASSRLS"
+    elif status.get("incomplete_policies"):
+        tables = ", ".join(str(name) for name in status["incomplete_policies"])
+        return (
+            "Row-level security is NOT enforced: missing or unexpected forced "
+            f"policies on {tables}. Verify the database schema and run the "
+            "required Alembic migrations before starting Counsel."
+        )
     else:
         detail = f"database role {status.get('role')!r} could not be inspected"
     return (
@@ -239,6 +290,7 @@ OWNED_TABLES: tuple[tuple[str, str, str | None], ...] = (
     ("deep_research_runs", "owner_id", "matter_id"),
     ("workspace_sessions", "user_id", "matter_id"),
     ("patent_workspaces", "owner_id", "matter_id"),
+    ("document_folders", "user_id", None),
 )
 # (table, parent table, key column) — visible when the parent row is.
 CHILD_TABLES: tuple[tuple[str, str, str], ...] = (

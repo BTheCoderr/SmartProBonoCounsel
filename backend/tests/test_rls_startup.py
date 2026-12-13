@@ -65,3 +65,12 @@ def test_sqlite_vectors_require_single_worker(monkeypatch):
     assert "VECTOR_DB=sqlite requires a single process" in main.multi_process_requirements()
     with pytest.raises(RuntimeError, match="VECTOR_DB=sqlite"):
         main.check_single_process_deployment("2")
+
+
+def test_incomplete_policy_catalog_refuses_production_start():
+    status = {**ENFORCED, "enforced": False,
+              "incomplete_policies": ["document_folders", "document_transfers"]}
+    with pytest.raises(rls.RLSNotEnforcedError, match="document_folders"):
+        rls.require_enforced(status, production=True, required=True)
+    message = rls.enforcement_problem(status)
+    assert "Alembic" in message and "document_transfers" in message

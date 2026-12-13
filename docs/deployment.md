@@ -583,3 +583,18 @@ Audit logs are stored in `/app/data/audit_logs/` inside the backend container, o
 docker compose -f docker-compose.prod.yml exec backend \
   sh -c 'head -20 /app/data/audit_logs/audit_$(date -u +%Y-%m-%d).jsonl'
 ```
+
+### Consistent database TLS settings
+
+For an external PostgreSQL database, set `DB_SSL=require` and use a network
+hostname matching the server certificate. Both application drivers and
+Alembic migrations verify the server certificate and hostname. Set
+`DB_SSL_CA` to an accessible trusted PEM CA bundle if the platform has no
+system CA bundle or the database uses a private CA. Do not put `sslmode`,
+`sslrootcert`, or other TLS options in `DATABASE_URL`: this configuration
+is intentionally rejected so both drivers use the same policy. Remove such
+parameters and configure the environment variables instead. Production
+defaults to verified TLS; `DB_SSL=internal` explicitly disables TLS only
+for a trusted isolated network. Development without an explicit TLS setting
+uses unencrypted connections; set `DB_SSL=require` for external databases
+even in development.

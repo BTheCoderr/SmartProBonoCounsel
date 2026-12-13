@@ -168,7 +168,10 @@ class DocumentService:
             else JsonRegistryStore(settings.upload_dir)
         )
         db_store = DatabaseRegistryStore()
-        summary = import_json_into_database(json_store, db_store)
+        from app.rls import bypassed
+
+        with bypassed("startup: import legacy document registry and folders"):
+            summary = import_json_into_database(json_store, db_store)
         self._store = db_store
         self._load_index(replace=True)
         self._load_folders()
@@ -210,16 +213,23 @@ class DocumentService:
             if doc_id in fresh:
                 if dirty:
                     merged[doc_id] = local
-                    snapshot[doc_id] = self._snapshot.get(doc_id, "")
+                    if doc_id in self._snapshot:
+                        snapshot[doc_id] = self._snapshot[doc_id]
                 else:
                     merged[doc_id] = fresh[doc_id]
                     snapshot[doc_id] = document_json(fresh[doc_id])
             elif dirty:
                 merged[doc_id] = local
-                snapshot[doc_id] = self._snapshot.get(doc_id, "")
+                if doc_id in self._snapshot:
+                    snapshot[doc_id] = self._snapshot[doc_id]
             # else: deleted by another process and untouched here — dropped
         for doc_id, doc in fresh.items():
             if doc_id not in merged:
+                if doc_id in self._snapshot and doc_id not in self._documents:
+                    # Preserve a pending local deletion and its original
+                    # expected state; a concurrent edit must not be erased.
+                    snapshot[doc_id] = self._snapshot[doc_id]
+                    continue
                 merged[doc_id] = doc
                 snapshot[doc_id] = document_json(doc)
         self._documents = merged
@@ -344,15 +354,42 @@ class DocumentService:
         }
         removed = set(self._snapshot) - set(current)
         try:
-            self._store.save_documents(self._documents, changed, removed)
+            if isinstance(self._store, DatabaseRegistryStore):
+                self._store.save_documents(
+                    self._documents, changed, removed, expected=self._snapshot
+                )
+            else:
+                self._store.save_documents(self._documents, changed, removed)
         except Exception as e:  # file system or database errors alike
             logger.error(f"Error saving document index: {e}")
             raise RegistryWriteError() from e
         self._snapshot = current
-        try:
-            self._seen_version = self._store.version()
-        except Exception as e:  # noqa: BLE001 - the next refresh retries
-            logger.warning(f"Could not read the document registry version: {e}")
+        # A version read after our commit may include another worker's
+        # changes that were never loaded into this cache. Keep the previous
+        # seen version and force a refresh on the next access.
+        self._last_version_check = 0.0
+
+    async def _write_upload_record(self, doc: Document, expected: str | None) -> str:
+        """Persist only this upload; do not flush unrelated cached edits."""
+        store = getattr(self, "_store", None)
+        if isinstance(store, DatabaseRegistryStore):
+            try:
+                saved = await asyncio.to_thread(
+                    store.write_owned_document, doc, expected=expected
+                )
+            except Exception as e:
+                logger.error("Could not persist upload record %s", doc.id)
+                raise RegistryWriteError() from e
+            # Keep the legacy cache coherent during the migration. A detached
+            # copy prevents in-flight indexing changes from becoming dirty
+            # global-cache entries before this upload commits them.
+            self._documents[doc.id] = doc.model_copy(deep=True)
+            self._snapshot[doc.id] = saved
+            self._last_version_check = 0.0
+            return saved
+        self.documents[doc.id] = doc
+        self._save_index()
+        return document_json(doc)
 
     def _get_user_documents(self, user_id: str) -> dict[str, Document]:
         """Get all documents belonging to a specific user."""
@@ -364,18 +401,33 @@ class DocumentService:
         return os.path.join(settings.upload_dir, "folders.json")
 
     def _load_folders(self):
-        """Load the per-user folder lists from the store."""
+        """Load legacy JSON folders; shared-store reads are scoped per owner."""
+        if isinstance(self._store, DatabaseRegistryStore):
+            self.folders = {}
+            return
         try:
             self.folders = self._store.load_folders()
         except Exception as e:  # noqa: BLE001 - folders are a convenience, never fatal
             logger.error(f"Error loading folders: {e}")
 
-    def _save_folders(self):
-        """Persist the per-user folder lists."""
+    def _refresh_user_folders(self, user_id: str) -> None:
+        """Read only this owner's current folders before a shared-store operation."""
+        if isinstance(getattr(self, "_store", None), DatabaseRegistryStore):
+            self.folders[user_id] = self._store.load_user_folders(user_id)
+
+    def _save_folders(self, user_id: str):
+        """Persist only the changed owner in the shared database."""
         try:
-            self._store.save_folders(self.folders)
-        except Exception as e:  # noqa: BLE001
+            if isinstance(self._store, DatabaseRegistryStore):
+                if user_id in self.folders:
+                    self._store.save_folders({user_id: self.folders[user_id]})
+                else:
+                    self._store.save_folders({}, removed={user_id})
+            else:
+                self._store.save_folders(self.folders)
+        except Exception as e:
             logger.error(f"Error saving folders: {e}")
+            raise RegistryWriteError() from e
 
     @staticmethod
     def _normalize_folder(raw: str) -> str:
@@ -394,20 +446,38 @@ class DocumentService:
 
     def list_folders(self, user_id: str) -> list[str]:
         """List the user's explicit folders (sorted)."""
+        if isinstance(getattr(self, "_store", None), DatabaseRegistryStore):
+            return sorted(self._store.load_user_folders(user_id))
         return sorted(self.folders.get(user_id, []))
 
     def create_folder(self, user_id: str, name: str) -> str:
         """Create (persist) an explicit folder for the user. Returns its normalized path."""
         path = self._normalize_folder(name)
+        if isinstance(getattr(self, "_store", None), DatabaseRegistryStore):
+            try:
+                self._store.edit_owner_folder(user_id, path, remove=False)
+            except Exception as e:
+                raise RegistryWriteError() from e
+            self._last_version_check = 0.0
+            return path
+        self._refresh_user_folders(user_id)
         existing = self.folders.setdefault(user_id, [])
         if path not in existing:
             existing.append(path)
-            self._save_folders()
+            self._save_folders(user_id)
         return path
 
     def delete_folder(self, user_id: str, path: str) -> bool:
         """Delete a folder; documents inside it move back to General (root)."""
         normalized = self._normalize_folder(path)
+        if isinstance(getattr(self, "_store", None), DatabaseRegistryStore):
+            try:
+                self._store.edit_owner_folder(user_id, normalized, remove=True)
+            except Exception as e:
+                raise RegistryWriteError() from e
+            self._last_version_check = 0.0
+            return True
+        self._refresh_user_folders(user_id)
         existing = self.folders.get(user_id, [])
         if normalized in existing:
             existing.remove(normalized)
@@ -419,13 +489,21 @@ class DocumentService:
             ):
                 doc.folder_path = None
                 moved = True
-        self._save_folders()
+        self._save_folders(user_id)
         if moved:
             self._save_index()
         return True
 
     def move_document(self, doc_id: str, user_id: str, folder_path: str | None) -> bool:
         """Move a document into a folder (None / '' / '/' = General/root). Owner-scoped."""
+        if isinstance(getattr(self, "_store", None), DatabaseRegistryStore):
+            path = self._normalize_folder(folder_path) if folder_path and folder_path != "/" else None
+            try:
+                found = self._store.move_owner_document_folder(user_id, doc_id, path)
+            except Exception as e:
+                raise RegistryWriteError() from e
+            self._last_version_check = 0.0
+            return found
         doc = self.documents.get(doc_id)
         if not doc or doc.user_id != user_id:
             return False
@@ -507,12 +585,24 @@ class DocumentService:
         """
         from app.services.vectordb import get_vector_db
 
+        database = isinstance(getattr(self, "_store", None), DatabaseRegistryStore)
+        if database:
+            if all((doc.matter_id or None) == (target_matter_id or None) for doc in docs):
+                return []
+            # Do not retag confidential content until a durable cross-store
+            # recovery protocol and its authorization fences are verified.
+            raise DocumentMoveError(
+                "Document matter moves are temporarily unavailable pending "
+                "storage consistency verification."
+            )
         vector_db = get_vector_db()
         moved: list[str] = []
         try:
             for doc in docs:
                 if (doc.matter_id or None) == (target_matter_id or None):
                     continue
+                if self.is_held(doc):
+                    raise DocumentMoveError("Document is on legal hold; document move refused.")
                 if vector_db is not None and not await vector_db.update_document_matter(
                     doc.id, target_matter_id
                 ):
@@ -594,7 +684,7 @@ class DocumentService:
         # oversubscribe the allowance while a file is being written/indexed.
         async with self._hosted_upload_lock:
             if storage_limit:
-                used = sum(doc.size for doc in self._get_user_documents(user_id).values())
+                used = sum(doc.size for doc in await self._read_visible_documents(user_id))
                 if used + len(file_content) > storage_limit:
                     raise RateLimitedError(
                         "Document storage allowance reached. Delete a document and try again."
@@ -638,7 +728,9 @@ class DocumentService:
                 makes the document visible to every member of that matter.
         """
 
+        candidates = await self._read_visible_documents(user_id)
         existing_doc = self._find_replaceable(
+            candidates=candidates,
             filename=filename,
             source=source,
             user_id=user_id,
@@ -676,11 +768,11 @@ class DocumentService:
             created_at=datetime.now(UTC),
             metadata=metadata or {},
         )
-        self.documents[doc_id] = doc
+        persisted: str | None = None
         try:
-            self._save_index()
+            persisted = await self._write_upload_record(doc, None)
         except RegistryWriteError:
-            await self._discard_unpersisted(doc, file_path)
+            await self._discard_unpersisted(doc, file_path, expected=persisted)
             raise
 
         try:
@@ -698,9 +790,9 @@ class DocumentService:
                     # and an operator can act on, not only in prose.
                     doc.metadata["needs_ocr"] = True
                 try:
-                    self._save_index()
+                    persisted = await self._write_upload_record(doc, persisted)
                 except RegistryWriteError:
-                    await self._discard_unpersisted(doc, file_path)
+                    await self._discard_unpersisted(doc, file_path, expected=persisted)
                     raise
                 return doc
             if extraction.warnings:
@@ -741,27 +833,45 @@ class DocumentService:
             doc.metadata["error"] = _humanize_indexing_error(e)
 
         try:
-            self._save_index()
+            persisted = await self._write_upload_record(doc, persisted)
         except RegistryWriteError:
-            # The upload would look complete to this process and vanish on
-            # restart, leaving its file and vectors orphaned. Undo it instead.
-            await self._discard_unpersisted(doc, file_path)
+            await self._discard_unpersisted(doc, file_path, expected=persisted)
             raise
 
         if existing_doc and doc.status == DocumentStatus.INDEXED:
-            await self._retire_replaced(existing_doc, doc)
+            await self._retire_replaced(existing_doc, doc, expected=persisted)
         return doc
 
-    async def _discard_unpersisted(self, doc: Document, file_path: str) -> None:
-        """Undo an upload whose registry entry could not be written: drop it
-        from memory and remove its vectors and stored file, best effort."""
-        self.documents.pop(doc.id, None)
-        # The first write may have persisted the PROCESSING row: try once to
-        # bring the file back in line so a restart does not resurrect it.
-        try:
-            self._save_index()
-        except RegistryWriteError:
-            logger.error(f"Registry still unwritable; row for {doc.id} may survive a restart")
+    async def _discard_unpersisted(
+        self, doc: Document, file_path: str, *, expected: str | None = None
+    ) -> None:
+        """Undo an upload without deleting data belonging to a newer record."""
+        store = getattr(self, "_store", None)
+        if isinstance(store, DatabaseRegistryStore):
+            # An ambiguous insert failure or changed record must not cause
+            # destructive cleanup. Leave the file for operator reconciliation.
+            if expected is None:
+                logger.error("Unconfirmed upload %s retained for reconciliation", doc.id)
+                return
+            try:
+                removed = await asyncio.to_thread(
+                    store.discard_owned_document, doc, expected=expected
+                )
+            except Exception:
+                logger.error("Upload %s retained after registry failure", doc.id)
+                return
+            if not removed:
+                logger.error("Changed upload %s retained for reconciliation", doc.id)
+                return
+            self._documents.pop(doc.id, None)
+            self._snapshot.pop(doc.id, None)
+            self._last_version_check = 0.0
+        else:
+            self.documents.pop(doc.id, None)
+            try:
+                self._save_index()
+            except RegistryWriteError:
+                logger.error(f"Registry still unwritable; row for {doc.id} may survive a restart")
         if rag_service is not None and doc.status == DocumentStatus.INDEXED:
             try:
                 await rag_service.delete_document(doc.id)
@@ -782,6 +892,7 @@ class DocumentService:
         matter_id: str | None,
         source_id: str | None,
         metadata: dict[str, Any] | None,
+        candidates: list[Document] | None = None,
     ) -> Document | None:
         """The existing document a new upload supersedes, if any.
 
@@ -798,7 +909,7 @@ class DocumentService:
         remote_id = source_id or (metadata or {}).get("source_id")
         new_folder = self._derive_folder(None, metadata, source).rstrip("/")
         fallback: Document | None = None
-        for doc in self.documents.values():
+        for doc in candidates if candidates is not None else self.documents.values():
             if doc.user_id != user_id or doc.source != source:
                 continue
             if (doc.matter_id or None) != (matter_id or None):
@@ -816,7 +927,9 @@ class DocumentService:
                 fallback = doc
         return fallback
 
-    async def _retire_replaced(self, old: Document, new: Document) -> None:
+    async def _retire_replaced(
+        self, old: Document, new: Document, *, expected: str | None = None
+    ) -> None:
         """Delete a document that a successful re-upload has superseded."""
         try:
             deleted = await self.delete_document(old.id, old.user_id)
@@ -833,7 +946,7 @@ class DocumentService:
         if not deleted:
             return
         new.metadata["replaced_document_id"] = old.id
-        self._save_index()
+        await self._write_upload_record(new, expected)
         logger.info(f"Document {old.id} replaced by re-upload {new.id}")
         try:
             from app.services.audit import AuditEventType, audit_service
@@ -1127,6 +1240,40 @@ class DocumentService:
             return doc
         return None
 
+    async def get_document_for_read(
+        self, doc_id: str, user_id: str, accessible_matter_ids: set[str] | None = None
+    ) -> Document | None:
+        """Return a fresh, scoped read without exposing the global registry."""
+        docs = await self._read_visible_documents(
+            user_id, accessible_matter_ids, document_id=doc_id
+        )
+        return docs[0] if docs else None
+
+    async def _read_visible_documents(
+        self,
+        user_id: str,
+        accessible_matter_ids: set[str] | None = None,
+        *,
+        document_id: str | None = None,
+    ) -> list[Document]:
+        """Read-only database path; never expose or modify the global cache."""
+        store = getattr(self, "_store", None)
+        if isinstance(store, DatabaseRegistryStore):
+            docs = await asyncio.to_thread(
+                store.load_visible_documents,
+                user_id,
+                accessible_matter_ids,
+                document_id=document_id,
+            )
+        else:
+            docs = list(self.documents.values())
+        return [
+            doc
+            for doc in docs
+            if (document_id is None or doc.id == document_id)
+            and self._can_access(doc, user_id, accessible_matter_ids)
+        ]
+
     async def get_document_text(
         self,
         doc_id: str,
@@ -1138,16 +1285,19 @@ class DocumentService:
         Resolves the stored file under the OWNER's upload dir (``doc.user_id``),
         so a matter member reading a shared document finds the owner's file.
         """
-        doc = await self.get_document(doc_id, user_id, accessible_matter_ids)
-        if not doc:
+        docs = await self._read_visible_documents(
+            user_id, accessible_matter_ids, document_id=doc_id
+        )
+        if not docs:
             return None
+        doc = docs[0]
         file_path = self._stored_file_path(doc)
         if not file_path:
             return None
         text = await self.extract_text(file_path, doc.content_type)
         return doc.filename, text
 
-    def _matching_documents(
+    async def _matching_documents(
         self,
         user_id: str,
         source: ConnectorType | None = None,
@@ -1155,11 +1305,7 @@ class DocumentService:
         accessible_matter_ids: set[str] | None = None,
     ) -> list[Document]:
         """Every document the caller may see that matches the filters (unpaged)."""
-        docs = [
-            d
-            for d in self.documents.values()
-            if self._can_access(d, user_id, accessible_matter_ids)
-        ]
+        docs = await self._read_visible_documents(user_id, accessible_matter_ids)
 
         if source:
             docs = [d for d in docs if d.source == source]
@@ -1176,7 +1322,7 @@ class DocumentService:
     ) -> int:
         """Total documents matching the same filters ``list_documents`` applies,
         across every page — what a pager needs, as opposed to the page length."""
-        return len(self._matching_documents(user_id, source, status, accessible_matter_ids))
+        return len(await self._matching_documents(user_id, source, status, accessible_matter_ids))
 
     async def list_documents(
         self,
@@ -1188,7 +1334,7 @@ class DocumentService:
         accessible_matter_ids: set[str] | None = None,
     ) -> list[Document]:
         """List documents scoped to the caller's tenant (owner + member matters)."""
-        docs = self._matching_documents(user_id, source, status, accessible_matter_ids)
+        docs = await self._matching_documents(user_id, source, status, accessible_matter_ids)
 
         # Sort by created_at descending
         docs.sort(key=lambda d: d.created_at, reverse=True)
@@ -1212,6 +1358,16 @@ class DocumentService:
         deleting it again resumes at that step. A document never disappears
         from the list while any of its content remains.
         """
+        store = getattr(self, "_store", None)
+        if isinstance(store, DatabaseRegistryStore):
+            docs = await self._read_visible_documents(
+                user_id, accessible_matter_ids, document_id=doc_id
+            )
+            if not docs:
+                return False
+            await self._delete_database_document(docs[0])
+            return True
+
         doc = self.documents.get(doc_id)
         if not doc or not self._can_access(doc, user_id, accessible_matter_ids):
             return False
@@ -1226,14 +1382,34 @@ class DocumentService:
             ) from e
         return True
 
+    async def _delete_database_document(self, doc: Document) -> None:
+        """Delete a previously authorized, freshly read document only."""
+        expected = document_json(doc)
+        await self._remove_document(doc, expected=expected)
+        try:
+            removed = await asyncio.to_thread(
+                self._store.discard_owned_document, doc, expected=expected
+            )
+            if not removed:
+                raise ValueError("Document changed during deletion")
+        except Exception as e:
+            raise RegistryWriteError(
+                "Document content was removed, but the registry deletion could "
+                "not be confirmed. Retry deletion after checking its current state."
+            ) from e
+        self._documents.pop(doc.id, None)
+        self._snapshot.pop(doc.id, None)
+        self._last_version_check = 0.0
+
     @staticmethod
     def deletion_progress(doc: Document) -> dict[str, bool]:
         """Which delete steps have completed for ``doc`` (all False if none)."""
         recorded = (doc.metadata or {}).get("deletion") or {}
         return {step: bool(recorded.get(step)) for step in DELETION_STEPS}
 
-    def _record_deletion_failure(
-        self, doc: Document, progress: dict[str, bool], step: str, error: str
+    async def _record_deletion_failure(
+        self, doc: Document, progress: dict[str, bool], step: str, error: str,
+        *, expected: str | None = None,
     ) -> None:
         """Keep the document listed as DELETE_FAILED with what did and did not
         complete, persisted so the failure survives a restart."""
@@ -1247,11 +1423,16 @@ class DocumentService:
             "attempts": int(previous.get("attempts") or 0) + 1,
         }
         try:
-            self._save_index()
+            if expected is not None:
+                await self._write_upload_record(doc, expected)
+            else:
+                self._save_index()
         except RegistryWriteError:
             logger.error(f"Could not persist the failed-deletion state of {doc.id}")
 
-    async def _remove_document(self, doc: Document) -> dict[str, bool]:
+    async def _remove_document(
+        self, doc: Document, *, expected: str | None = None
+    ) -> dict[str, bool]:
         """Remove one document's vectors, derived rows, stored file and registry
         entry, in that order, resuming at the first step not already recorded
         as done. The caller saves the index. Returns the completed steps."""
@@ -1272,22 +1453,38 @@ class DocumentService:
                     removed = await rag_service.delete_document(doc_id)
                 except Exception as e:  # vector stores raise their own exception trees
                     logger.error(f"Vector deletion failed for document {doc_id}: {e}")
-                    self._record_deletion_failure(doc, progress, "vectors", str(e))
+                    await self._record_deletion_failure(
+                        doc, progress, "vectors", str(e), expected=expected
+                    )
                     raise DocumentDeletionError(message) from e
                 if removed is False:
-                    self._record_deletion_failure(
-                        doc, progress, "vectors", "the vector store refused the delete"
+                    await self._record_deletion_failure(
+                        doc, progress, "vectors", "the vector store refused the delete",
+                        expected=expected,
                     )
                     raise DocumentDeletionError(message)
             else:
-                logger.warning(f"RAG service unavailable, skipping vector deletion for {doc_id}")
+                await self._record_deletion_failure(
+                    doc, progress, "vectors", "vector service unavailable", expected=expected
+                )
+                raise DocumentDeletionError(
+                    "The document's search index could not be removed; retry when "
+                    "the vector service is available."
+                )
             progress["vectors"] = True
 
         if not progress["derived"]:
             try:
-                await self._delete_derived_data([doc_id])
+                # The caller has authorized deletion of this exact document.
+                # A collaborator's derived analyses may be hidden by RLS.
+                from app.rls import bypassed
+
+                with bypassed("delete derived analyses for authorized document"):
+                    await self._delete_derived_data([doc_id])
             except DocumentDeletionError as e:
-                self._record_deletion_failure(doc, progress, "derived", str(e))
+                await self._record_deletion_failure(
+                    doc, progress, "derived", str(e), expected=expected
+                )
                 raise
             progress["derived"] = True
 
@@ -1309,7 +1506,9 @@ class DocumentService:
                     os.remove(legacy_file_path)
             except (ValueError, OSError) as e:
                 logger.error(f"Error deleting stored file for document {doc_id}: {e}")
-                self._record_deletion_failure(doc, progress, "file", str(e))
+                await self._record_deletion_failure(
+                    doc, progress, "file", str(e), expected=expected
+                )
                 raise DocumentDeletionError(
                     "The document's stored file could not be removed, so the document "
                     "was not deleted. Its search entries are already gone; it stays "
@@ -1318,8 +1517,9 @@ class DocumentService:
                 ) from e
             progress["file"] = True
 
-        # Remove from index
-        self.documents.pop(doc_id, None)
+        # Database callers delete exactly the expected row after cleanup.
+        if expected is None:
+            self.documents.pop(doc_id, None)
         return progress
 
     def failed_deletions(self) -> list[Document]:
@@ -1402,7 +1602,7 @@ class DocumentService:
         upload directory. Used for right-to-erasure (GDPR/CCPA)."""
         import shutil
 
-        doc_ids = [doc_id for doc_id, doc in self.documents.items() if doc.user_id == user_id]
+        doc_ids = [doc.id for doc in await self._read_visible_documents(user_id)]
         deleted = 0
         failed = 0
         on_hold = 0
@@ -1430,9 +1630,10 @@ class DocumentService:
             except OSError as e:
                 logger.error(f"Error removing user upload dir {user_dir}: {e}")
 
-        # Drop the user's folder list.
+        # Drop only this user's folder list, even if the local cache is stale.
+        self._refresh_user_folders(user_id)
         if self.folders.pop(user_id, None) is not None:
-            self._save_folders()
+            self._save_folders(user_id)
 
         return {
             "documents_deleted": deleted,
@@ -1475,20 +1676,25 @@ class DocumentService:
         while its content remains searchable.
         """
 
-        user_docs = self._get_user_documents(user_id)
+        database = isinstance(getattr(self, "_store", None), DatabaseRegistryStore)
+        user_docs = await self._read_visible_documents(user_id)
         cleared = 0
         failed = 0
         on_hold = 0
-        for doc in list(user_docs.values()):
+        for doc in user_docs:
             try:
-                await self._remove_document(doc)
+                if database:
+                    await self._delete_database_document(doc)
+                else:
+                    await self._remove_document(doc)
                 cleared += 1
             except DocumentOnHoldError:
                 on_hold += 1
             except (DocumentDeletionError, OSError, ValueError, KeyError) as e:
                 failed += 1
                 logger.error(f"Error clearing document {doc.id}: {e}")
-        self._save_index()
+        if not database:
+            self._save_index()
 
         # Remove stray files — only once nothing that failed still needs its file.
         if not failed and not on_hold:
@@ -1557,8 +1763,8 @@ class DocumentService:
         folders: dict[str, dict] = {}
         sources = set()
 
-        user_docs = self._get_user_documents(user_id)
-        for doc in user_docs.values():
+        user_docs = await self._read_visible_documents(user_id)
+        for doc in user_docs:
             if doc.status != DocumentStatus.INDEXED:
                 continue
 
@@ -1641,7 +1847,7 @@ class DocumentService:
         return DocumentTreeResponse(
             tree=root_items,
             total_documents=len(
-                [d for d in user_docs.values() if d.status == DocumentStatus.INDEXED]
+                [d for d in user_docs if d.status == DocumentStatus.INDEXED]
             ),
             total_folders=len(folders),
             sources=list(sources),
@@ -1663,9 +1869,8 @@ class DocumentService:
         documents filed under matters the caller belongs to.
         """
         user_docs = {
-            doc_id: doc
-            for doc_id, doc in self.documents.items()
-            if self._can_access(doc, user_id, accessible_matter_ids)
+            doc.id: doc
+            for doc in await self._read_visible_documents(user_id, accessible_matter_ids)
         }
         logger.debug(f"[DocFilter Debug] Total docs for user {user_id}: {len(user_docs)}")
         logger.debug(
@@ -1735,6 +1940,24 @@ class DocumentService:
         accessible_matter_ids: set[str] | None = None,
     ) -> list[Document]:
         """Get documents by their IDs, scoped to the caller (owner, or matter member)."""
+        store = getattr(self, "_store", None)
+        if isinstance(store, DatabaseRegistryStore):
+            # Keep each IN predicate bounded and preserve caller order and
+            # duplicates without loading unrelated documents into memory.
+            unique = list(dict.fromkeys(doc_ids))
+            by_id = {}
+            for offset in range(0, len(unique), 400):
+                batch = await asyncio.to_thread(
+                    store.load_visible_documents,
+                    user_id,
+                    accessible_matter_ids,
+                    document_ids=unique[offset:offset + 400],
+                )
+                by_id.update(
+                    (doc.id, doc) for doc in batch
+                    if self._can_access(doc, user_id, accessible_matter_ids)
+                )
+            return [by_id[doc_id] for doc_id in doc_ids if doc_id in by_id]
         return [
             self.documents[doc_id]
             for doc_id in doc_ids

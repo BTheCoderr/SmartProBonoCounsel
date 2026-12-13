@@ -284,3 +284,62 @@ class TestServiceFallback:
 
     def test_module_singleton_exists(self):
         assert isinstance(device_auth_service, DeviceAuthService)
+
+
+class TestDeviceStoreOutage:
+    def test_production_refuses_missing_redis(self):
+        from app.exceptions import ServiceUnavailableError
+
+        svc = DeviceAuthService()
+        with (
+            _device_settings(debug=False),
+            patch("app.services.device_auth.require_redis", return_value=None),
+            pytest.raises(ServiceUnavailableError),
+        ):
+            svc.start()
+        assert not svc._states
+
+    def test_failed_redis_redemption_never_issues_approval(self):
+        from unittest.mock import Mock
+        from app.exceptions import ServiceUnavailableError
+        from app.redis_utils import RedisError
+
+        svc = DeviceAuthService()
+        client = Mock()
+        import json
+        client.get.return_value = json.dumps({
+            "user_code": "ABCDEFGH", "status": "approved", "user_id": "u-1",
+            "created_at": time.time(), "expires_at": time.time() + 60, "last_poll": 0.0,
+        })
+        client.eval.side_effect = RedisError("unavailable")
+        with (
+            _device_settings(debug=False, device_code_interval=0),
+            patch("app.services.device_auth.require_redis", return_value=client),
+            pytest.raises(ServiceUnavailableError),
+        ):
+            svc.poll("device-code")
+        assert not svc._states
+
+    def test_concurrent_memory_redemption_only_one_succeeds(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        svc = DeviceAuthService()
+        barrier = Barrier(2)
+        with (
+            _device_settings(debug=True, device_code_interval=0),
+            patch("app.services.device_auth.get_redis", return_value=None),
+        ):
+            grant = svc.start()
+            assert svc.approve(grant.user_code, "u-1")
+            original = svc._load
+
+            def load(code):
+                state = original(code)
+                barrier.wait(timeout=5)
+                return state
+
+            with patch.object(svc, "_load", side_effect=load):
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    results = list(pool.map(svc.poll, [grant.device_code] * 2))
+            assert sum(r.status == "approved" for r in results) == 1

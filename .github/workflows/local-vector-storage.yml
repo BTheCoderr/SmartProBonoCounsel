@@ -1,9 +1,9 @@
 name: Local vector storage verification
 on:
   push:
-    branches: [fix/local-vector-storage]
+    branches: [fix/local-vector-storage, fix/audit-registry-isolation, feat/verified-registration-beta]
   pull_request:
-    branches: [integration/groq-courtlistener]
+    branches: [integration/groq-courtlistener, fix/local-vector-storage]
 permissions:
   contents: read
 jobs:
@@ -47,6 +47,8 @@ jobs:
           python backend/tests/test_chroma_sqlite_migration.py -v
           pip install -r backend/requirements-dev.txt
           VECTOR_DB=chroma python -m pytest backend/tests/test_vectordb.py -k TestChromaInitFailure -v
+          python -m pytest scripts/test_repair_vector_scope.py -q
+          python -m pytest scripts/test_transfer_storage.py scripts/test_recover_transfer_storage.py scripts/test_transfer_derived.py -q
   dependency-candidate:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

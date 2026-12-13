@@ -22,6 +22,7 @@ from app.database import DATABASE_URL, IS_POSTGRES, AsyncSessionLocal, async_eng
 from app.models.chat_sessions import ChatMessageDB, ChatSessionDB
 from app.models.matters import Matter, MatterMember, MatterWall
 from app.models.patent import ClaimElement, InventionDisclosure, PatentWorkspace
+from app.models.registry import DocumentFolderRow
 from app.models.workflows import Workflow
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -50,6 +51,10 @@ async def _rls_installed():
     async with async_engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
         for statement in rls.rls_enable_statements():
+            await conn.execute(text(statement))
+        from app.models.transfer_journal import TRANSFER_POLICY_STATEMENTS
+
+        for statement in TRANSFER_POLICY_STATEMENTS:
             await conn.execute(text(statement))
         exists = (
             await conn.execute(text("SELECT 1 FROM pg_roles WHERE rolname = :r"), {"r": _ROLE})
@@ -392,3 +397,189 @@ async def test_patent_workspaces_and_their_children_are_fenced(rows, scoped_sess
                 )
                 await db.execute(text("DELETE FROM patent_workspaces WHERE id = :w"), p)
                 await db.commit()
+
+
+async def test_document_folders_are_owner_only(rows, scoped_sessions):
+    """Even shared matter members cannot read or mutate one another's folders."""
+    from sqlalchemy import delete, update
+    from sqlalchemy.exc import DBAPIError
+
+    owners = [rows["u1"], rows["u2"]]
+    with rls.bypassed("test fixture: seed private folder rows"):
+        async with AsyncSessionLocal() as db:
+            db.add_all(
+                [
+                    DocumentFolderRow(user_id=owners[0], folders=["/Private A"]),
+                    DocumentFolderRow(user_id=owners[1], folders=["/Private B"]),
+                ]
+            )
+            await db.commit()
+
+    async def visible():
+        async with scoped_sessions() as db:
+            result = await db.execute(select(DocumentFolderRow.user_id))
+            return set(result.scalars()) & set(owners)
+
+    try:
+        with rls.scoped(owners[0]):
+            assert await visible() == {owners[0]}
+            async with scoped_sessions() as db:
+                changed = await db.execute(
+                    update(DocumentFolderRow)
+                    .where(DocumentFolderRow.user_id == owners[1])
+                    .values(folders=["/Tampered"])
+                )
+                assert changed.rowcount == 0
+                removed = await db.execute(
+                    delete(DocumentFolderRow).where(DocumentFolderRow.user_id == owners[1])
+                )
+                assert removed.rowcount == 0
+                await db.commit()
+        with rls.scoped(owners[1]):
+            assert await visible() == {owners[1]}
+            async with scoped_sessions() as db:
+                own = await db.get(DocumentFolderRow, owners[1])
+                assert own is not None and own.folders == ["/Private B"]
+                own.folders = ["/Updated B"]
+                await db.commit()
+        with rls.scoped(rows["u3"]):
+            assert await visible() == set()
+            async with scoped_sessions() as db:
+                db.add(
+                    DocumentFolderRow(
+                        user_id=f"forged-{rows['matter']}", folders=["/Forged"]
+                    )
+                )
+                with pytest.raises(DBAPIError):
+                    await db.commit()
+                await db.rollback()
+        with rls.scoped(None):
+            assert await visible() == set()
+        with rls.bypassed("test: authorized admin oversight"):
+            assert await visible() == set(owners)
+    finally:
+        with rls.bypassed("test fixture: remove private folder rows"):
+            async with AsyncSessionLocal() as db:
+                await db.execute(
+                    delete(DocumentFolderRow).where(DocumentFolderRow.user_id.in_(owners))
+                )
+                await db.commit()
+
+
+async def test_transfer_journal_is_operator_only(scoped_sessions):
+    from app.models.transfer_journal import DocumentTransfer, TRANSFER_POLICY_STATEMENTS
+    from sqlalchemy import delete, select
+    from sqlalchemy.exc import DBAPIError
+
+    async with async_engine.begin() as conn:
+        for statement in TRANSFER_POLICY_STATEMENTS:
+            await conn.execute(text(statement))
+    operation = str(uuid.uuid4())
+    values = dict(
+        id=operation, document_id=operation, active_document_id=operation,
+        source_owner="alice", target_owner="bob", state="prepared",
+        revision=0, created_at=_now(), updated_at=_now(),
+    )
+    try:
+        with rls.bypassed("test transfer journal"):
+            async with scoped_sessions() as db:
+                db.add(DocumentTransfer(**values))
+                await db.commit()
+        with rls.scoped("alice"):
+            async with scoped_sessions() as db:
+                assert await db.get(DocumentTransfer, operation) is None
+                forged = dict(values, id=str(uuid.uuid4()), active_document_id=str(uuid.uuid4()))
+                db.add(DocumentTransfer(**forged))
+                with pytest.raises(DBAPIError):
+                    await db.commit()
+                await db.rollback()
+        with rls.bypassed("test journal recovery"):
+            async with scoped_sessions() as db:
+                assert (await db.execute(select(DocumentTransfer).where(
+                    DocumentTransfer.id == operation
+                ))).scalar_one().state == "prepared"
+    finally:
+        with rls.bypassed("test journal cleanup"):
+            async with scoped_sessions() as db:
+                await db.execute(delete(DocumentTransfer).where(DocumentTransfer.id == operation))
+                await db.commit()
+
+
+@pytest.mark.parametrize("change,restore", [
+    ("ALTER TABLE document_folders DISABLE ROW LEVEL SECURITY",
+     "ALTER TABLE document_folders ENABLE ROW LEVEL SECURITY"),
+    ("ALTER TABLE document_folders NO FORCE ROW LEVEL SECURITY",
+     "ALTER TABLE document_folders FORCE ROW LEVEL SECURITY"),
+    ("DROP POLICY document_folders_scope ON document_folders",
+     "CREATE POLICY document_folders_scope ON document_folders "
+     "USING (app_rls_visible(user_id, NULL)) WITH CHECK (app_rls_visible(user_id, NULL))"),
+    ("CREATE POLICY unexpected_access ON document_folders USING (true)",
+     "DROP POLICY unexpected_access ON document_folders"),
+])
+async def test_rls_probe_detects_incomplete_catalog(scoped_sessions, change, restore):
+    async with async_engine.begin() as conn:
+        await conn.execute(text(change))
+    try:
+        async with scoped_sessions() as db:
+            status = await rls.rls_status(db)
+        assert status["enforced"] is False
+        assert "document_folders" in status["incomplete_policies"]
+        with pytest.raises(rls.RLSNotEnforcedError):
+            rls.require_enforced(status, production=True, required=True)
+    finally:
+        async with async_engine.begin() as conn:
+            await conn.execute(text(restore))
+    async with scoped_sessions() as db:
+        assert (await rls.rls_status(db))["enforced"] is True
+
+
+async def test_scoped_registry_rechecks_membership_and_walls(rows):
+    """A stale or forged matter ID is insufficient to read shared documents."""
+    import asyncio
+
+    from sqlalchemy import create_engine, delete
+    from sqlalchemy.orm import sessionmaker
+
+    from app.models.registry import DocumentRegistryRow
+    from app.models.schemas import ConnectorType, Document, DocumentStatus
+    from app.services.registry_store import DatabaseRegistryStore
+
+    doc = Document(
+        id=f"doc-{rows['matter']}", user_id=rows["u1"], matter_id=rows["matter"],
+        filename="private.pdf", content_type="application/pdf", size=1,
+        source=ConnectorType.LOCAL, status=DocumentStatus.INDEXED,
+        created_at=datetime.now(UTC), chunk_count=1,
+    )
+    engine = create_engine(_scoped_url().replace("postgresql+asyncpg://", "postgresql+psycopg2://"))
+    store = DatabaseRegistryStore(sessionmaker(bind=engine))
+    allowed = {rows["matter"]}
+
+    async def visible(user):
+        with rls.scoped(user):
+            return await asyncio.to_thread(
+                store.load_visible_documents, user, allowed, document_id=doc.id
+            )
+
+    async with AsyncSessionLocal() as db:
+        db.add(DocumentRegistryRow(id=doc.id, user_id=doc.user_id,
+                                   matter_id=doc.matter_id, data=doc.model_dump(mode="json")))
+        await db.commit()
+    try:
+        assert [d.id for d in await visible(rows["u2"])] == [doc.id]
+        assert await visible(rows["u3"]) == []
+        async with AsyncSessionLocal() as db:
+            db.add(MatterWall(id=str(uuid.uuid4()), matter_id=rows["matter"], user_id=rows["u2"]))
+            await db.commit()
+        assert await visible(rows["u2"]) == []
+        async with AsyncSessionLocal() as db:
+            await db.execute(delete(MatterWall).where(MatterWall.matter_id == rows["matter"]))
+            await db.execute(delete(MatterMember).where(
+                MatterMember.matter_id == rows["matter"], MatterMember.user_id == rows["u2"]
+            ))
+            await db.commit()
+        assert await visible(rows["u2"]) == []
+    finally:
+        engine.dispose()
+        async with AsyncSessionLocal() as db:
+            await db.execute(delete(DocumentRegistryRow).where(DocumentRegistryRow.id == doc.id))
+            await db.commit()

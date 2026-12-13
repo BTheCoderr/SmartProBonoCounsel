@@ -26,7 +26,8 @@ from sqlalchemy import engine_from_config, pool, text
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 # Import our models and database configuration
-from app.database import DATABASE_URL
+from app.database import DATABASE_URL, IS_POSTGRES
+from app.utils.database_tls import postgres_tls_args
 
 # Import models defined outside db_models.py so Alembic autogenerate discovers them
 from app.models.db_models import Base
@@ -97,6 +98,10 @@ def run_migrations_online() -> None:
         configuration,
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        connect_args=(
+            postgres_tls_args(get_url(), os.environ, async_driver=False)
+            if IS_POSTGRES else {}
+        ),
     )
 
     with connectable.connect() as connection:

@@ -29,6 +29,7 @@ from pydantic import BaseModel, Field
 from app.config import settings
 from app.redis_utils import RedisError, get_redis, require_redis
 from app.services.audit import AuditEventType, audit_service
+from app.services.revocation_store import persist_shared_revocation
 
 logger = logging.getLogger(__name__)
 
@@ -356,20 +357,14 @@ class AuthService:
 
     def revoke_token(self, jti: str):
         """Revoke a token by its ID."""
-        # Immediate in-memory revocation (closes race window where _is_token_revoked
-        # checks Redis before the Redis write completes)
+        # Require shared acknowledgement before reporting success. A local
+        # marker alone cannot revoke tokens on another worker.
+        client = get_redis() if settings.debug else require_redis()
+        persist_shared_revocation(
+            client, f"revoked_token:{jti}", _REVOCATION_TTL_SECONDS, debug=settings.debug
+        )
         self._revoked_tokens[jti] = time.time() + _REVOCATION_TTL_SECONDS
-
-        # Persist to file so the revocation survives a restart and a Redis flush
         self._persist_revocation_to_file(jti)
-
-        # Persist to Redis for distributed deployments
-        redis_client = get_redis()
-        if redis_client:
-            try:
-                redis_client.setex(f"revoked_token:{jti}", _REVOCATION_TTL_SECONDS, "1")
-            except (RedisError, ConnectionError, TimeoutError, OSError, RuntimeError) as e:
-                logger.warning(f"Redis revoke failed: {e}, in-memory revocation still active")
 
     def claim_refresh_token(self, jti: str) -> str:
         """Spend a refresh token for rotation: revoke it if (and only if) it is unspent.
@@ -433,6 +428,10 @@ class AuthService:
         """
         if not user_id:
             return
+        client = get_redis() if settings.debug else require_redis()
+        persist_shared_revocation(
+            client, f"revoked_user:{user_id}", _REVOCATION_TTL_SECONDS, debug=settings.debug
+        )
         expires = time.time() + _REVOCATION_TTL_SECONDS
         self._revoked_users[user_id] = expires
         self._append_revocation(
@@ -441,12 +440,6 @@ class AuthService:
                 "expires_at": datetime.fromtimestamp(expires, tz=UTC).isoformat(),
             }
         )
-        redis_client = get_redis()
-        if redis_client:
-            try:
-                redis_client.setex(f"revoked_user:{user_id}", _REVOCATION_TTL_SECONDS, "1")
-            except (RedisError, ConnectionError, TimeoutError, OSError, RuntimeError) as e:
-                logger.warning(f"Redis user-revoke failed: {e}, in-memory tombstone still active")
 
     def _is_user_revoked(self, user_id: str) -> bool:
         """Whether a user has been tombstoned (deleted)."""

@@ -7,7 +7,7 @@ losing an unsaved local change. index.json is imported once and kept.
 
 import json
 from datetime import UTC, datetime
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from app.models.registry import DocumentFolderRow, DocumentRegistryRow, SharedVersion
@@ -88,7 +88,23 @@ def test_folders_round_trip(sessions):
     store.save_folders({"u1": ["/Cases", "/Cases/Smith"], "u2": []})
     assert store.load_folders() == {"u1": ["/Cases", "/Cases/Smith"], "u2": []}
     store.save_folders({"u1": ["/Cases"]})
+    assert store.load_folders() == {"u1": ["/Cases"], "u2": []}
+    store.save_folders({}, removed={"u2"})
     assert store.load_folders() == {"u1": ["/Cases"]}
+
+
+def test_independent_registry_writes_preserve_other_owners(sessions):
+    first = DatabaseRegistryStore(sessions)
+    second = DatabaseRegistryStore(sessions)
+    assert first.load_folders() == second.load_folders() == {}
+    first.save_folders({"alice": ["/Alice"]})
+    second.save_folders({"bob": ["/Bob"]})
+    assert first.load_user_folders("alice") == ["/Alice"]
+    assert second.load_user_folders("bob") == ["/Bob"]
+    first.save_folders({"alice": ["/Updated"]})
+    assert second.load_folders() == {"alice": ["/Updated"], "bob": ["/Bob"]}
+    second.save_folders({}, removed={"bob"})
+    assert first.load_folders() == {"alice": ["/Updated"]}
 
 
 def test_index_json_is_imported_once_and_kept(sessions, tmp_path):
@@ -160,9 +176,11 @@ def test_a_refresh_keeps_an_unsaved_local_change(sessions, tmp_path):
     assert "b" not in docs  # deleted elsewhere, untouched here: gone
     assert docs["a"].status == DocumentStatus.FAILED  # the unsaved local edit survives
     assert docs["a"].chunk_count == 3  # ...and is not overwritten by the other change
-    two._save_index()  # now persisted: the local version wins for "a"
+    with pytest.raises(RegistryWriteError):
+        two._save_index()
     one._last_version_check = 0.0
-    assert one.documents["a"].status == DocumentStatus.FAILED
+    assert one.documents["a"].status == DocumentStatus.INDEXED
+    assert one.documents["a"].chunk_count == 99
 
 
 def test_a_failed_database_write_is_a_registry_write_error(sessions, tmp_path):
@@ -183,3 +201,266 @@ def test_version_counter_row(sessions):
     assert store.bump() == 1
     with sessions() as db:
         assert db.get(SharedVersion, REGISTRY_VERSION).version == 1
+
+
+def test_visible_registry_query_never_deserializes_foreign_rows(sessions):
+    store = DatabaseRegistryStore(sessions)
+    docs = {
+        "mine": _doc("mine", "alice"),
+        "shared": _doc("shared", "bob", matter_id="matter-1"),
+        "private": _doc("private", "bob"),
+    }
+    store.save_documents(docs, docs, set())
+    with sessions() as db:
+        # A foreign row that cannot deserialize must not affect Alice's read.
+        row = db.get(DocumentRegistryRow, "private")
+        row.data = {"invalid": True}
+        db.commit()
+
+    assert {d.id for d in store.load_visible_documents("alice")} == {"mine"}
+    assert {d.id for d in store.load_visible_documents("alice", {"matter-1"})} == {
+        "mine", "shared",
+    }
+    assert store.load_visible_documents("alice", document_id="private") == []
+    assert store.load_visible_documents("alice", set(), document_id="shared") == []
+
+
+def test_visible_registry_rejects_inconsistent_authorization_metadata(sessions):
+    store = DatabaseRegistryStore(sessions)
+    doc = _doc("mine", "alice")
+    store.save_documents({"mine": doc}, {"mine": doc}, set())
+    with sessions() as db:
+        row = db.get(DocumentRegistryRow, "mine")
+        row.data = {**row.data, "user_id": "bob"}
+        db.commit()
+    with pytest.raises(ValueError, match="authorization metadata mismatch"):
+        store.load_visible_documents("alice")
+
+
+@pytest.mark.asyncio
+async def test_scoped_read_paths_bypass_stale_global_registry(sessions, tmp_path):
+    svc = _service(sessions, tmp_path)
+    docs = {
+        "mine": _doc("mine", "alice"),
+        "shared": _doc("shared", "bob", matter_id="matter-1"),
+        "private": _doc("private", "bob"),
+    }
+    svc._store.save_documents(docs, docs, set())
+    # The read paths must not refresh or trust this process-global snapshot.
+    svc._documents = {"stale": _doc("stale", "alice")}
+    with patch.object(svc, "_maybe_refresh", side_effect=AssertionError("global cache read")):
+        assert await svc.count_documents("alice") == 1
+        assert {d.id for d in await svc.list_documents(
+            "alice", accessible_matter_ids={"matter-1"}
+        )} == {"mine", "shared"}
+        assert set(await svc.get_documents_by_filter(
+            "alice", accessible_matter_ids={"matter-1"}
+        )) == {"mine", "shared"}
+        assert await svc.get_document_text("private", "alice") is None
+
+
+def test_owned_document_write_rejects_stale_and_foreign_updates(sessions):
+    store = DatabaseRegistryStore(sessions)
+    original = _doc("a", "alice")
+    expected = store.write_owned_document(original, expected=None)
+    updated = original.model_copy(update={"chunk_count": 12})
+    current = store.write_owned_document(updated, expected=expected)
+    with pytest.raises(ValueError, match="changed concurrently"):
+        store.write_owned_document(original, expected=expected)
+    foreign = updated.model_copy(update={"user_id": "bob"})
+    with pytest.raises(ValueError, match="changed concurrently"):
+        store.write_owned_document(foreign, expected=current)
+    assert not store.discard_owned_document(updated, expected=expected)
+    assert store.load_visible_documents("alice")[0].chunk_count == 12
+    assert store.discard_owned_document(updated, expected=current)
+    with pytest.raises(ValueError, match="changed concurrently"):
+        store.write_owned_document(updated, expected=current)
+
+
+@pytest.mark.asyncio
+async def test_upload_record_writes_do_not_flush_unrelated_dirty_cache(sessions, tmp_path):
+    svc = _service(sessions, tmp_path)
+    unrelated = _doc("other", "bob")
+    svc._store.save_documents({"other": unrelated}, {"other": unrelated}, set())
+    svc._documents["other"] = unrelated.model_copy(update={"chunk_count": 999})
+    upload = _doc("new", "alice", status=DocumentStatus.PROCESSING)
+    with patch.object(svc, "_save_index", side_effect=AssertionError("global write")):
+        expected = await svc._write_upload_record(upload, None)
+        upload.status = DocumentStatus.INDEXED
+        # The legacy cache must contain the persisted state, not the live upload.
+        assert svc._documents["new"].status == DocumentStatus.PROCESSING
+        await svc._write_upload_record(upload, expected)
+    assert svc._store.load_visible_documents("bob")[0].chunk_count == 3
+    assert svc._store.load_visible_documents("alice")[0].status == DocumentStatus.INDEXED
+
+
+@pytest.mark.asyncio
+async def test_database_delete_only_removes_the_authorized_row(sessions, tmp_path):
+    svc = _service(sessions, tmp_path)
+    docs = {"mine": _doc("mine", "alice"), "private": _doc("private", "bob")}
+    svc._store.save_documents(docs, docs, set())
+    svc._documents["private"] = docs["private"].model_copy(update={"chunk_count": 99})
+    rag = AsyncMock()
+    rag.delete_document.return_value = True
+    with (
+        patch("app.services.documents.settings") as settings,
+        patch("app.services.documents.rag_service", rag),
+        patch.object(svc, "_delete_derived_data", AsyncMock()) as derived,
+        patch.object(svc, "_save_index", side_effect=AssertionError("global write")),
+    ):
+        settings.upload_dir = str(tmp_path)
+        assert not await svc.delete_document("private", "alice")
+        rag.delete_document.assert_not_awaited()
+        assert await svc.delete_document("mine", "alice")
+        derived.assert_awaited_once_with(["mine"])
+    assert svc._store.load_visible_documents("alice") == []
+    assert svc._store.load_visible_documents("bob")[0].chunk_count == 3
+
+
+@pytest.mark.asyncio
+async def test_missing_vector_service_keeps_database_record_for_retry(sessions, tmp_path):
+    from app.services.documents import DocumentDeletionError
+
+    svc = _service(sessions, tmp_path)
+    doc = _doc("mine", "alice")
+    svc._store.write_owned_document(doc, expected=None)
+    with (
+        patch("app.services.documents.rag_service", None),
+        patch.object(svc, "_delete_derived_data", AsyncMock()) as derived,
+        patch.object(svc, "_save_index", side_effect=AssertionError("global write")),
+        pytest.raises(DocumentDeletionError, match="search index"),
+    ):
+        await svc.delete_document("mine", "alice")
+    saved = svc._store.load_visible_documents("alice")[0]
+    assert saved.status == DocumentStatus.DELETE_FAILED
+    assert saved.metadata["deletion"]["failed_step"] == "vectors"
+    derived.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_database_cross_store_moves_refused_before_mutation(sessions, tmp_path):
+    from app.services.documents import DocumentMoveError
+    from app.services.offboarding import TransferError, transfer_documents
+
+    svc = _service(sessions, tmp_path)
+    mine = _doc("mine", "alice")
+    svc._store.write_owned_document(mine, expected=None)
+    vectors = AsyncMock()
+    with (
+        patch("app.services.documents.document_service", svc),
+        patch("app.services.vectordb.get_vector_db", return_value=vectors),
+        patch.object(svc, "_save_index", side_effect=AssertionError("global write")),
+    ):
+        assert await svc.move_documents_to_matter([mine], None) == []
+        with pytest.raises(DocumentMoveError, match="temporarily unavailable"):
+            await svc.move_documents_to_matter([mine], "matter-1")
+        with pytest.raises(TransferError, match="temporarily unavailable"):
+            await transfer_documents("alice", "bob")
+        assert await transfer_documents("nobody", "bob") == 0
+    vectors.update_document_matter.assert_not_awaited()
+    vectors.update_document_owner.assert_not_awaited()
+    assert svc._store.load_visible_documents("alice") == [mine]
+    assert svc._store.load_visible_documents("bob") == []
+
+
+def test_concurrent_version_bumps_never_lose_updates(sessions):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    workers = 8
+    barrier = Barrier(workers)
+
+    def increment(_):
+        barrier.wait(timeout=10)
+        return DatabaseRegistryStore(sessions).bump()
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        versions = list(pool.map(increment, range(workers)))
+    assert sorted(versions) == list(range(1, workers + 1))
+    assert DatabaseRegistryStore(sessions).version() == workers
+
+
+def test_version_increment_rolls_back_with_transaction(sessions):
+    from app.services.shared_versions import _bump_sync
+
+    with sessions() as db:
+        assert _bump_sync(db, REGISTRY_VERSION) == 1
+        db.rollback()
+    assert DatabaseRegistryStore(sessions).version() == 0
+
+
+@pytest.mark.asyncio
+async def test_batch_read_and_tree_do_not_use_stale_cache(sessions, tmp_path):
+    svc = _service(sessions, tmp_path)
+    docs = {
+        "mine": _doc("mine", "alice"),
+        "shared": _doc("shared", "bob", matter_id="matter-1"),
+        "private": _doc("private", "bob"),
+    }
+    svc._store.save_documents(docs, docs, set())
+    svc._documents = {"private": _doc("private", "alice")}
+    with patch.object(svc, "_maybe_refresh", side_effect=AssertionError("global cache read")):
+        found = await svc.get_documents_by_ids(
+            ["shared", "private", "mine", "shared"], "alice", {"matter-1"}
+        )
+        assert [doc.id for doc in found] == ["shared", "mine", "shared"]
+        assert await svc.get_documents_by_ids([], "alice") == []
+        assert await svc.get_document_for_read("private", "alice") is None
+        assert (await svc.get_document_tree("alice")).total_documents == 1
+
+
+def test_document_id_filter_is_explicit(sessions):
+    store = DatabaseRegistryStore(sessions)
+    docs = {"a": _doc("a", "alice"), "b": _doc("b", "alice")}
+    store.save_documents(docs, docs, set())
+    assert store.load_visible_documents("alice", document_ids=[]) == []
+    assert [doc.id for doc in store.load_visible_documents("alice", document_ids=["b"])] == ["b"]
+    with pytest.raises(ValueError, match="one document ID filter"):
+        store.load_visible_documents("alice", document_id="a", document_ids=["b"])
+
+
+def test_cached_deletion_cannot_erase_a_concurrent_edit(sessions, tmp_path):
+    one = _service(sessions, tmp_path)
+    one.documents["a"] = _doc("a")
+    one._save_index()
+    two = _service(sessions, tmp_path)
+    two.documents.pop("a")
+    one.documents["a"].chunk_count = 42
+    one._save_index()
+    two._last_version_check = 0.0
+    assert "a" not in two.documents
+    with pytest.raises(RegistryWriteError):
+        two._save_index()
+    assert one._store.load_documents()["a"].chunk_count == 42
+
+
+def test_cached_edit_cannot_resurrect_deleted_record(sessions, tmp_path):
+    one = _service(sessions, tmp_path)
+    one.documents["a"] = _doc("a")
+    one._save_index()
+    two = _service(sessions, tmp_path)
+    two.documents["a"].chunk_count = 42
+    one.documents.pop("a")
+    one._save_index()
+    two._last_version_check = 0.0
+    assert "a" in two.documents
+    with pytest.raises(RegistryWriteError):
+        two._save_index()
+    assert one._store.load_documents() == {}
+
+
+def test_folder_mutations_do_not_flush_unrelated_cached_edits(sessions, tmp_path):
+    svc = _service(sessions, tmp_path)
+    docs = {"a": _doc("a", "alice", folder_path="/Cases/Sub"),
+            "b": _doc("b", "bob", folder_path="/Cases")}
+    svc._store.save_documents(docs, docs, set())
+    svc._documents = {"b": _doc("b", "bob", chunk_count=999)}
+    with patch.object(svc, "_save_index", side_effect=AssertionError("global write")):
+        assert svc.create_folder("alice", "/Cases") == "/Cases"
+        assert svc.move_document("b", "alice", "/Wrong") is False
+        assert svc.move_document("a", "alice", "/Cases/New") is True
+        assert svc.delete_folder("alice", "/Cases") is True
+    stored = svc._store.load_documents()
+    assert stored["a"].folder_path is None
+    assert stored["b"].folder_path == "/Cases"
+    assert stored["b"].chunk_count == 3

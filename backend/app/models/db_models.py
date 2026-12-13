@@ -80,6 +80,8 @@ from app.models.tracking import (  # noqa: F401
     WorkspaceSessionDB,
 )
 
+from app.models.transfer_journal import DocumentTransfer  # noqa: F401
+
 # AI usage events (metering and the server-key quota)
 from app.models.usage import UsageEvent  # noqa: F401
 

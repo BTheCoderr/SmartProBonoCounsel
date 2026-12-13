@@ -29,6 +29,8 @@ from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
+from app.utils.fetch_transport import address_is_public, new_hop_client
+
 logger = logging.getLogger(__name__)
 
 
@@ -46,22 +48,6 @@ def _host_matches_allowlist(host: str, allowed_hosts: tuple[str, ...]) -> bool:
         if host == allowed or host.endswith("." + allowed):
             return True
     return False
-
-
-def _address_is_public(ip_str: str) -> bool:
-    try:
-        ip = ipaddress.ip_address(ip_str)
-    except ValueError:
-        return False
-    # Reject anything that isn't a normal, globally-routable address.
-    return not (
-        ip.is_private
-        or ip.is_loopback
-        or ip.is_link_local
-        or ip.is_multicast
-        or ip.is_reserved
-        or ip.is_unspecified
-    )
 
 
 async def _resolve_host(host: str) -> list[str]:
@@ -107,7 +93,7 @@ async def assert_public_url(url: str, allowed_hosts: tuple[str, ...]) -> list[st
     if not addresses:
         raise UnsafeURLError(f"Host did not resolve: {host}")
     for addr in addresses:
-        if not _address_is_public(addr):
+        if not address_is_public(addr):
             raise UnsafeURLError(f"Host resolves to a non-public address: {host} -> {addr}")
     return addresses
 
@@ -179,37 +165,41 @@ async def safe_download(
     current = url
     hop_headers = dict(headers) if headers else None
     origin = _origin(url)
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
-        for _ in range(max_redirects + 1):
-            addresses = await assert_public_url(current, allowed_hosts)
-            pinned, host_header, extensions = _pinned(current, addresses[0])
-            async with client.stream(
+    for _ in range(max_redirects + 1):
+        addresses = await assert_public_url(current, allowed_hosts)
+        pinned, host_header, extensions = _pinned(current, addresses[0])
+        # A fresh client prevents pooling by pinned IP across logical TLS
+        # origins, and keeps redirect-response cookies from following the URL.
+        async with (
+            new_hop_client(timeout) as client,
+            client.stream(
                 "GET", pinned, headers={**(hop_headers or {}), **host_header}, extensions=extensions
-            ) as response:
-                if response.is_redirect:
-                    location = response.headers.get("location")
-                    if not location:
-                        response.raise_for_status()
-                        raise UnsafeURLError("Redirect without a Location header")
-                    # Relative redirects resolve against the hostname URL, not
-                    # the pinned one, so the next hop is validated by name.
-                    current = str(httpx.URL(current).join(location))
-                    if hop_headers and _origin(current) != origin:
-                        hop_headers = {
-                            k: v
-                            for k, v in hop_headers.items()
-                            if k.lower() not in _CREDENTIAL_HEADERS
-                        }
-                    continue
-                response.raise_for_status()
-                # Enforce declared size early when available.
-                declared = response.headers.get("content-length")
-                if declared and declared.isdigit() and int(declared) > max_bytes:
+            ) as response,
+        ):
+            if response.is_redirect:
+                location = response.headers.get("location")
+                if not location:
+                    response.raise_for_status()
+                    raise UnsafeURLError("Redirect without a Location header")
+                # Relative redirects resolve against the hostname URL, not
+                # the pinned one, so the next hop is validated by name.
+                current = str(httpx.URL(current).join(location))
+                if hop_headers and _origin(current) != origin:
+                    hop_headers = {
+                        k: v
+                        for k, v in hop_headers.items()
+                        if k.lower() not in _CREDENTIAL_HEADERS
+                    }
+                continue
+            response.raise_for_status()
+            # Enforce declared size early when available.
+            declared = response.headers.get("content-length")
+            if declared and declared.isdigit() and int(declared) > max_bytes:
+                raise ValueError(f"Remote file exceeds the {max_bytes}-byte limit")
+            chunks = bytearray()
+            async for chunk in response.aiter_bytes():
+                chunks.extend(chunk)
+                if len(chunks) > max_bytes:
                     raise ValueError(f"Remote file exceeds the {max_bytes}-byte limit")
-                chunks = bytearray()
-                async for chunk in response.aiter_bytes():
-                    chunks.extend(chunk)
-                    if len(chunks) > max_bytes:
-                        raise ValueError(f"Remote file exceeds the {max_bytes}-byte limit")
-                return bytes(chunks)
+            return bytes(chunks)
     raise UnsafeURLError(f"Too many redirects while fetching {url}")

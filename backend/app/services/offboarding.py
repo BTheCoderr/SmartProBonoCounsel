@@ -77,7 +77,7 @@ async def owned_work(session: AsyncSession, user_id: str) -> OwnedWork:
         shared_matters=await _count(
             session, Matter, Matter.owner_id == user_id, Matter.is_personal.is_(False)
         ),
-        documents=sum(1 for d in document_service.documents.values() if d.user_id == user_id),
+        documents=await document_service.count_documents(user_id),
         chat_sessions=await _count(session, ChatSessionDB, ChatSessionDB.user_id == user_id),
         contract_analyses=await _count(
             session, ContractAnalysisRun, ContractAnalysisRun.user_id == user_id
@@ -101,7 +101,19 @@ async def transfer_documents(from_user: str, to_user: str, matter_id: str | None
     old owner, and nothing is deleted.
     """
     from app.services.documents import document_service
+    from app.services.registry_store import DatabaseRegistryStore
     from app.services.vectordb import get_vector_db
+
+    if from_user == to_user:
+        return 0
+    if isinstance(getattr(document_service, "_store", None), DatabaseRegistryStore):
+        docs = await document_service._read_visible_documents(from_user)
+        if any(matter_id is None or doc.matter_id == matter_id for doc in docs):
+            raise TransferError(
+                "Document ownership transfers are temporarily unavailable pending "
+                "storage consistency verification. The account was not deleted."
+            )
+        return 0
 
     vector_db = get_vector_db()
     moved = 0

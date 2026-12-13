@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from app.services.lexical_index import build_match_query, compile_filter
+from app.services.vector_codec import decode_embedding, encode_embedding
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS collections (
@@ -113,28 +114,13 @@ def _tenant_candidates(condition: dict) -> list[tuple[str, str]]:
 
 # Fixed SQL identifiers and one JSON-bound array per tenant type avoid
 # interpolation of user values and SQLite's variable-count limit.
-_USER_CANDIDATES = (
-    "SELECT rowid FROM chunks WHERE collection=? AND user_id IN "
-    "(SELECT value FROM json_each(?))"
-)
-_MATTER_CANDIDATES = (
-    "SELECT rowid FROM chunks WHERE collection=? AND matter_id IN "
-    "(SELECT value FROM json_each(?))"
-)
-
-
-def _candidate_query(collection: str, scope: dict) -> tuple[str, list[str]]:
+def _candidate_parameters(collection: str, scope: dict) -> tuple[str, str, str, str]:
     candidates = _tenant_candidates(scope)
-    clauses: list[str] = []
-    params: list[str] = []
-    for key, sql in (("user_id", _USER_CANDIDATES), ("matter_id", _MATTER_CANDIDATES)):
-        values = sorted({value for column, value in candidates if column == key})
-        if values:
-            clauses.append(sql)
-            params.extend((collection, json.dumps(values)))
-    if not clauses:
+    if not candidates:
         raise ValueError("user_id or matter_id scope required")
-    return " UNION ".join(clauses), params
+    users = sorted({value for column, value in candidates if column == "user_id"})
+    matters = sorted({value for column, value in candidates if column == "matter_id"})
+    return collection, json.dumps(users), collection, json.dumps(matters)
 
 
 def _scope_predicate(scope: dict):
@@ -228,7 +214,7 @@ class SQLiteVectorIndex:
                     matter,
                     chunk["text"],
                     json.dumps(metadata, allow_nan=False),
-                    json.dumps(vector, allow_nan=False),
+                    encode_embedding(vector),
                 )
             )
         if not rows:
@@ -280,19 +266,21 @@ class SQLiteVectorIndex:
             # Indexed tenant candidates are a superset of authorized rows.
             # The original full predicate is retained, including metadata and
             # nested AND/OR conditions. Only authorized embeddings are scored.
-            candidates, params = _candidate_query(collection, scope)
+            params = _candidate_parameters(collection, scope)
             cursor = db.execute(
                 "SELECT c.chunk_id,c.text,c.metadata,c.embedding FROM chunks c "
-                "WHERE c.rowid IN (" + candidates + ") "
-                "AND scope_allowed(c.user_id,c.matter_id,c.document_id,c.metadata)",  # noqa: S608
+                "WHERE c.rowid IN ("
+                "SELECT rowid FROM chunks WHERE collection=? AND user_id IN "
+                "(SELECT value FROM json_each(?)) UNION "
+                "SELECT rowid FROM chunks WHERE collection=? AND matter_id IN "
+                "(SELECT value FROM json_each(?))) "
+                "AND scope_allowed(c.user_id,c.matter_id,c.document_id,c.metadata)",
                 params,
             )
 
             def scored():
                 for row in cursor:
-                    stored = _vector(json.loads(row["embedding"]))
-                    if len(stored) != len(unit):
-                        raise ValueError("Corrupt stored embedding dimensions")
+                    stored = decode_embedding(row["embedding"], len(unit))
                     size = math.hypot(*stored)
                     similarity = (
                         math.fsum(a * (b / size) for a, b in zip(unit, stored, strict=True))
@@ -420,7 +408,7 @@ class SQLiteVectorIndex:
                     (collection, chunk_id),
                 ).fetchone()
                 if row is not None:
-                    out[chunk_id] = _vector(json.loads(row["embedding"]))
+                    out[chunk_id] = decode_embedding(row["embedding"])
             return out
 
     def delete_ids(self, collection: str, ids: list[str]) -> None:

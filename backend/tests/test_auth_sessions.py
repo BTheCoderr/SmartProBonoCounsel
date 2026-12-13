@@ -965,3 +965,63 @@ class TestDeletedUserToken:
         client.portal.call(_delete_coro, (uid,))
         # DEBUG is true for the suite: the dev-account path stays open.
         assert client.get("/api/v1/auth/me", headers=headers).status_code != 401
+
+
+@pytest.mark.parametrize("outage", ["missing", "error", "unacknowledged"])
+def test_production_revocation_writes_require_acknowledgement(tmp_path, outage):
+    from fastapi import HTTPException
+
+    from app.redis_utils import RedisError
+
+    service = TestRevocationStore._service(tmp_path)
+    redis = MagicMock()
+    redis.setex.return_value = False
+    if outage == "error":
+        redis.setex.side_effect = RedisError("offline")
+    with (
+        patch("app.services.auth.settings", settings.model_copy(update={"debug": False})),
+        patch(
+            "app.services.auth.require_redis",
+            return_value=None if outage == "missing" else redis,
+        ),
+    ):
+        for operation in (service.revoke_token, service.revoke_user):
+            with pytest.raises(HTTPException) as exc:
+                operation("not-revoked")
+            assert exc.value.status_code == 503
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["verify", "write"])
+async def test_logout_propagates_refresh_store_failure(failure):
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException, Response
+    from starlette.requests import Request
+
+    from app.routers import auth as auth_router
+
+    current_user = SimpleNamespace(user_id="u-1", jti="access-jti", email="u@example.test")
+    refresh = SimpleNamespace(user_id="u-1", jti="refresh-jti", token_type="refresh")
+    request = Request({
+        "type": "http", "method": "POST", "path": "/api/v1/auth/logout",
+        "headers": [(b"cookie", b"refresh_token=example")], "query_string": b"",
+    })
+    with (
+        patch.object(auth_router.auth_service, "verify_token", return_value=refresh) as verify,
+        patch.object(auth_router.auth_service, "revoke_token") as revoke,
+        patch.object(auth_router.session_manager, "terminate_session") as terminate,
+    ):
+        error = HTTPException(status_code=503, detail="Session revocation unavailable")
+        if failure == "verify":
+            verify.side_effect = error
+        else:
+            revoke.side_effect = error
+        with pytest.raises(HTTPException) as exc:
+            await auth_router.logout(request, Response(), current_user)
+        assert exc.value.status_code == 503
+        terminate.assert_not_called()
+        if failure == "verify":
+            revoke.assert_not_called()
+        else:
+            revoke.assert_called_once_with("refresh-jti")

@@ -17,6 +17,7 @@ from contextlib import closing
 from pathlib import Path
 
 from app.services.sqlite_vector_index import SQLiteVectorIndex
+from app.services.vector_codec import decode_embedding
 
 BATCH_SIZE = 128
 
@@ -64,7 +65,7 @@ def migrate(client, destination: Path):
                         ).fetchone()
                         if row is None:
                             raise ValueError("Missing migrated record")
-                        copied = {"id": record["id"], "text": row[0], "metadata": json.loads(row[1]), "embedding": json.loads(row[2])}
+                        copied = {"id": record["id"], "text": row[0], "metadata": json.loads(row[1]), "embedding": decode_embedding(row[2])}
                         if digest(copied) != digest(record):
                             raise ValueError("Migrated record differs")
                 seen += len(records)

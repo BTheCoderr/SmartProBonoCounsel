@@ -24,6 +24,8 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.utils.database_tls import postgres_tls_args
+
 logger = logging.getLogger(__name__)
 
 
@@ -108,47 +110,12 @@ def get_async_engine():
             **sqlite_kwargs,
         )
     else:
-        # PostgreSQL settings
-        pg_connect_args = {}
-        db_ssl = os.environ.get("DB_SSL", "").lower()
-
-        # In production (non-debug, non-demo), require SSL unless explicitly opted out
-        _is_production = os.environ.get("DEBUG", "").lower() not in ("true", "1")
-
-        if _is_production and db_ssl == "disable":
-            raise ValueError(
-                "SECURITY ERROR: DB_SSL=disable is not allowed in production. "
-                "Database connections must use SSL to protect client-privileged legal data. "
-                "For a database on a trusted private network (e.g. the bundled Postgres "
-                "on an isolated Docker network) use DB_SSL=internal instead."
-            )
-
-        if db_ssl == "internal":
-            # Explicit opt-out for a database reachable only over a trusted private
-            # network — the bundled postgres:16-alpine ships without TLS, and its
-            # traffic never leaves the pinned Docker bridge subnet. Do NOT use this
-            # for a managed/external database (that path forces TLS below).
+        pg_connect_args = postgres_tls_args(DATABASE_URL, os.environ, async_driver=True)
+        if os.environ.get("DB_SSL", "").strip().lower() == "internal":
             logger.warning(
-                "DB_SSL=internal: connecting to PostgreSQL WITHOUT TLS. This is only "
-                "safe when the database is on a trusted private network (bundled "
-                "Postgres on an isolated Docker network). Use DB_SSL=require for any "
-                "database reached over an untrusted network."
+                "DB_SSL=internal: PostgreSQL transport encryption is disabled. "
+                "Use only on a trusted isolated private network."
             )
-        elif db_ssl in ("true", "require", "1") or _is_production:
-            import ssl
-
-            ca_file = os.environ.get("DB_SSL_CA")
-            if ca_file:
-                ssl_ctx = ssl.create_default_context(cafile=ca_file)
-            else:
-                # For managed databases (RDS, Supabase) that use public CAs
-                # create_default_context() sets CERT_REQUIRED, check_hostname=True,
-                # and loads system CA certificates automatically
-                ssl_ctx = ssl.create_default_context()
-            pg_connect_args["ssl"] = ssl_ctx
-
-            if _is_production:
-                logger.info("Database SSL enabled for production PostgreSQL connection")
 
         engine = create_async_engine(
             DATABASE_URL,
@@ -158,7 +125,7 @@ def get_async_engine():
             max_overflow=30,
             pool_pre_ping=True,  # Verify connections before use
             pool_recycle=3600,  # Recycle connections after 1 hour
-            connect_args=pg_connect_args if pg_connect_args else {},
+            connect_args=pg_connect_args,
         )
     return engine
 
@@ -187,6 +154,7 @@ def get_sync_engine():
             pool_size=5,
             max_overflow=10,
             pool_pre_ping=True,
+            connect_args=postgres_tls_args(sync_url, os.environ, async_driver=False),
         )
     return engine
 

@@ -214,20 +214,21 @@ def acquire_instance_lock(
         return
     if sys.platform == "win32":  # no advisory file locks of this kind
         return
-    import fcntl
     from pathlib import Path
+
+    from app.utils.instance_lock import instance_lock_path, open_instance_lock
 
     if shared is None:
         shared = multi_process_enabled() and not multi_process_requirements()
-    directory = Path(data_dir) if data_dir is not None else Path(settings.upload_dir).parent
-    directory.mkdir(parents=True, exist_ok=True)
-    lock_path = directory / ".instance.lock"
-    handle = open(lock_path, "a+")  # noqa: SIM115 - deliberately kept open
-    mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+    lock_path = (
+        Path(data_dir).resolve() / ".instance.lock"
+        if data_dir is not None
+        else instance_lock_path(settings.upload_dir)
+    )
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
     try:
-        fcntl.flock(handle.fileno(), mode | fcntl.LOCK_NB)
-    except OSError:
-        handle.close()
+        handle = open_instance_lock(lock_path, shared=shared)
+    except BlockingIOError:
         if shared:
             raise RuntimeError(
                 f"A single-process CaseCite instance holds {lock_path} exclusively, so "
@@ -238,8 +239,9 @@ def acquire_instance_lock(
             f"Another CaseCite process already holds {lock_path}. A single-process "
             "deployment may not share a data directory with another instance (set "
             "UVICORN_WORKERS and the shared stores it needs for a multi-process one; "
-            "see docs/deployment.md, Scaling). Stop the other instance, or if it "
-            "crashed without releasing the lock, remove the file and start again."
+            "see docs/deployment.md, Scaling). Stop the other instance. Never "
+            "remove the lock file to bypass the lock: the kernel releases the "
+            "lock when the process exits."
         ) from None
     _instance_lock_handle = handle
 
@@ -298,6 +300,62 @@ async def lifespan(app: FastAPI):
     os.makedirs(settings.upload_dir, exist_ok=True)
     os.makedirs(settings.chroma_persist_dir, exist_ok=True)
 
+    # The Chroma vector store owns its own storage format and is NOT app-layer
+    # encrypted; derived embeddings/chunks of privileged text live there. In
+    # production this is gated at startup by DISK_ENCRYPTION_ACKNOWLEDGED (see
+    # config validation), which fails closed unless the operator confirms the
+    # data volume is encrypted. The log line below is a reminder of what that
+    # acknowledgement covers.
+    if not settings.debug:
+        logger.info(
+            "DATA-AT-REST: uploaded documents are app-layer encrypted; the vector "
+            "store at %s and derived DB text are not. Operator confirmed volume "
+            "encryption via DISK_ENCRYPTION_ACKNOWLEDGED — ensure LUKS/BitLocker/"
+            "FileVault (or provider disk encryption) remains enabled on this volume.",
+            settings.chroma_persist_dir,
+        )
+
+    # Initialize SQLAlchemy database.
+    # Alembic migrations (run at container startup — see start.sh / Dockerfile
+    # CMD) are the source of truth for schema changes, including column ALTERs.
+    # create_all here is a non-destructive BACKSTOP: it creates any whole tables
+    # not yet covered by a migration and is a no-op for existing tables. It never
+    # alters existing tables, so it does not substitute for migrations.
+    logger.info("Ensuring database tables exist (backstop; migrations run at startup)...")
+    await init_sqlalchemy_db()
+
+    # Pending transfers require offline reconciliation. Do not import, encrypt
+    # or re-index documents before the durable journal has been checked.
+    from app.database import SyncSessionLocal
+    from app.services.transfer_gate import assert_no_pending_transfers
+
+    await asyncio.to_thread(assert_no_pending_transfers, SyncSessionLocal)
+
+    # The document registry lives in the database (shared between processes);
+    # the first start with the tables present imports index.json.
+    try:
+        from app.services.documents import document_service as _registry
+
+        summary = await asyncio.to_thread(_registry.use_database_store)
+        if summary.get("migrated"):
+            logger.info("Imported the document registry from index.json: %s", summary)
+    except Exception as e:
+        logger.critical(f"Document registry could not be opened in the database: {e}")
+        raise
+
+    # SQLite (development only) never runs Alembic, and create_all cannot add a
+    # column to an existing table — add any model columns a dev database lacks.
+    try:
+        from app.database import IS_SQLITE, async_engine
+        from app.models.db_models import Base as _Base
+        from app.utils.sqlite_columns import add_missing_sqlite_columns
+
+        if IS_SQLITE:
+            async with async_engine.begin() as _conn:
+                await _conn.run_sync(add_missing_sqlite_columns, _Base.metadata)
+    except Exception as _col_err:
+        logger.error(f"SQLite column backstop failed: {_col_err}")
+
     # Uploaded client documents are encrypted at rest (AES-256-GCM, see
     # app/utils/file_crypto.py). Encrypt any files that predate the feature.
     try:
@@ -326,55 +384,6 @@ async def lifespan(app: FastAPI):
             logger.error(f"Index reconciliation failed: {_rec_err}")
 
     app.state.index_reconcile_task = asyncio.create_task(_reconcile_index())
-
-    # The Chroma vector store owns its own storage format and is NOT app-layer
-    # encrypted; derived embeddings/chunks of privileged text live there. In
-    # production this is gated at startup by DISK_ENCRYPTION_ACKNOWLEDGED (see
-    # config validation), which fails closed unless the operator confirms the
-    # data volume is encrypted. The log line below is a reminder of what that
-    # acknowledgement covers.
-    if not settings.debug:
-        logger.info(
-            "DATA-AT-REST: uploaded documents are app-layer encrypted; the vector "
-            "store at %s and derived DB text are not. Operator confirmed volume "
-            "encryption via DISK_ENCRYPTION_ACKNOWLEDGED — ensure LUKS/BitLocker/"
-            "FileVault (or provider disk encryption) remains enabled on this volume.",
-            settings.chroma_persist_dir,
-        )
-
-    # Initialize SQLAlchemy database.
-    # Alembic migrations (run at container startup — see start.sh / Dockerfile
-    # CMD) are the source of truth for schema changes, including column ALTERs.
-    # create_all here is a non-destructive BACKSTOP: it creates any whole tables
-    # not yet covered by a migration and is a no-op for existing tables. It never
-    # alters existing tables, so it does not substitute for migrations.
-    logger.info("Ensuring database tables exist (backstop; migrations run at startup)...")
-    await init_sqlalchemy_db()
-
-    # The document registry lives in the database (shared between processes);
-    # the first start with the tables present imports index.json.
-    try:
-        from app.services.documents import document_service as _registry
-
-        summary = await asyncio.to_thread(_registry.use_database_store)
-        if summary.get("migrated"):
-            logger.info("Imported the document registry from index.json: %s", summary)
-    except Exception as e:
-        logger.critical(f"Document registry could not be opened in the database: {e}")
-        raise
-
-    # SQLite (development only) never runs Alembic, and create_all cannot add a
-    # column to an existing table — add any model columns a dev database lacks.
-    try:
-        from app.database import IS_SQLITE, async_engine
-        from app.models.db_models import Base as _Base
-        from app.utils.sqlite_columns import add_missing_sqlite_columns
-
-        if IS_SQLITE:
-            async with async_engine.begin() as _conn:
-                await _conn.run_sync(add_missing_sqlite_columns, _Base.metadata)
-    except Exception as _col_err:
-        logger.error(f"SQLite column backstop failed: {_col_err}")
 
     # Ensure there is always at least one admin. On installs created before the
     # "first user is admin" rule, the earliest ACTIVE account is promoted so

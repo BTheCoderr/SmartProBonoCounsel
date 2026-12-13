@@ -154,24 +154,168 @@ class DatabaseRegistryStore:
                     logger.error(f"Document registry row {row.id} is unreadable: {e}")
             return out
 
+    def write_owned_document(self, doc: Document, *, expected: str | None) -> str:
+        """Insert a new record or update exactly the previously read owner row.
+
+        A stale update never recreates a deleted row or overwrites a newer
+        record. PostgreSQL locks the candidate until the transaction commits.
+        The caller must already have authorized the owner and matter.
+        """
+        from app.models.registry import DocumentRegistryRow
+
+        current = document_json(doc)
+        with self._sessions() as db:
+            row = (
+                db.query(DocumentRegistryRow)
+                .filter(DocumentRegistryRow.id == doc.id)
+                .with_for_update()
+                .one_or_none()
+            )
+            if expected is None:
+                if row is not None:
+                    raise ValueError("Document already exists")
+                db.add(
+                    DocumentRegistryRow(
+                        id=doc.id,
+                        user_id=doc.user_id,
+                        matter_id=doc.matter_id,
+                        data=doc.model_dump(mode="json"),
+                    )
+                )
+            else:
+                if (
+                    row is None
+                    or row.user_id != doc.user_id
+                    or document_json(Document(**row.data)) != expected
+                ):
+                    raise ValueError("Document changed concurrently")
+                row.data = doc.model_dump(mode="json")
+                row.matter_id = doc.matter_id
+                row.updated_at = datetime.now(UTC).replace(tzinfo=None)
+            _bump(db, REGISTRY_VERSION)
+            db.commit()
+        return current
+
+    def discard_owned_document(self, doc: Document, *, expected: str) -> bool:
+        """Delete an upload's last committed state only if it is unchanged."""
+        from app.models.registry import DocumentRegistryRow
+
+        with self._sessions() as db:
+            row = (
+                db.query(DocumentRegistryRow)
+                .filter(DocumentRegistryRow.id == doc.id)
+                .with_for_update()
+                .one_or_none()
+            )
+            if row is None:
+                return True
+            if (
+                row.user_id != doc.user_id
+                or document_json(Document(**row.data)) != expected
+            ):
+                return False
+            db.delete(row)
+            _bump(db, REGISTRY_VERSION)
+            db.commit()
+            return True
+
+    def load_visible_documents(
+        self,
+        user_id: str,
+        matter_ids: set[str] | None = None,
+        *,
+        document_id: str | None = None,
+        document_ids: list[str] | None = None,
+    ) -> list[Document]:
+        """Read only owner/member-matter candidates, not the global registry.
+
+        Matter IDs must come from the caller's server-validated membership
+        set. SQL predicates narrow rows before JSON deserialization. The
+        duplicated authorization columns must agree with the payload.
+        """
+        from sqlalchemy import or_
+
+        from app.models.registry import DocumentRegistryRow
+
+        if not user_id:
+            raise ValueError("An authenticated user is required")
+        if document_id is not None and document_ids is not None:
+            raise ValueError("Use one document ID filter")
+        if document_ids is not None and not document_ids:
+            return []
+        with self._sessions() as db:
+            visibility = DocumentRegistryRow.user_id == user_id
+            if matter_ids:
+                shared = DocumentRegistryRow.matter_id.in_(matter_ids)
+                if db.get_bind().dialect.name == "postgresql":
+                    from sqlalchemy import and_, exists
+
+                    from app.models.matters import MatterMember, MatterWall
+
+                    # The request's membership snapshot is an upper bound,
+                    # not proof that membership still exists at query time.
+                    shared = and_(
+                        shared,
+                        exists().where(
+                            MatterMember.matter_id == DocumentRegistryRow.matter_id,
+                            MatterMember.user_id == user_id,
+                        ),
+                        ~exists().where(
+                            MatterWall.matter_id == DocumentRegistryRow.matter_id,
+                            MatterWall.user_id == user_id,
+                        ),
+                    )
+                visibility = or_(visibility, shared)
+            query = db.query(DocumentRegistryRow).filter(visibility)
+            if document_id is not None:
+                query = query.filter(DocumentRegistryRow.id == document_id)
+            if document_ids is not None:
+                query = query.filter(DocumentRegistryRow.id.in_(document_ids))
+            result = []
+            for row in query:
+                doc = Document(**row.data)
+                if (
+                    doc.id != row.id
+                    or doc.user_id != row.user_id
+                    or (doc.matter_id or None) != (row.matter_id or None)
+                ):
+                    raise ValueError("Document registry authorization metadata mismatch")
+                result.append(doc)
+            return result
+
     def save_documents(
         self,
         documents: dict[str, Document],
         changed: dict[str, Document],
         removed: set[str],
+        *,
+        expected: dict[str, str] | None = None,
     ) -> None:
-        """Upsert the changed rows and delete the removed ones, in one
-        transaction, and bump the shared version. Raises on failure."""
+        """Save a write set atomically, comparing the caller's loaded snapshot.
+
+        The legacy no-snapshot form is retained for trusted import and
+        compatibility callers. The running DocumentService supplies expected.
+        """
         from sqlalchemy import delete
 
         from app.models.registry import DocumentRegistryRow
 
         if not changed and not removed:
             return
+        if set(changed) & removed or any(doc.id != doc_id for doc_id, doc in changed.items()):
+            raise ValueError("Invalid registry write set")
         now = datetime.now(UTC).replace(tzinfo=None)
         with self._sessions() as db:
+            locked = None
+            if expected is not None:
+                from app.services.registry_concurrency import lock_expected_rows
+
+                locked = lock_expected_rows(
+                    db, DocumentRegistryRow, expected, set(changed) | removed,
+                    lambda row: document_json(Document(**row.data)),
+                )
             for doc_id, doc in changed.items():
-                row = db.get(DocumentRegistryRow, doc_id)
+                row = locked[doc_id] if locked is not None else db.get(DocumentRegistryRow, doc_id)
                 payload = doc.model_dump(mode="json")
                 if row is None:
                     db.add(
@@ -199,24 +343,58 @@ class DatabaseRegistryStore:
         with self._sessions() as db:
             return {row.user_id: list(row.folders or []) for row in db.query(DocumentFolderRow)}
 
-    def save_folders(self, folders: dict[str, list[str]]) -> None:
+    def edit_owner_folder(self, user_id: str, path: str, *, remove: bool) -> None:
+        from app.services.folder_transactions import edit_folder
+
+        with self._sessions() as db:
+            if edit_folder(db, user_id, path, remove=remove):
+                _bump(db, REGISTRY_VERSION)
+                db.commit()
+
+    def move_owner_document_folder(
+        self, user_id: str, doc_id: str, path: str | None
+    ) -> bool:
+        from app.services.folder_transactions import move_document_folder
+
+        with self._sessions() as db:
+            found, changed = move_document_folder(db, user_id, doc_id, path)
+            if changed:
+                _bump(db, REGISTRY_VERSION)
+                db.commit()
+            return found
+
+    def load_user_folders(self, user_id: str) -> list[str]:
+        from app.models.registry import DocumentFolderRow
+
+        with self._sessions() as db:
+            row = db.get(DocumentFolderRow, user_id)
+            return list(row.folders or []) if row is not None else []
+
+    def save_folders(
+        self, folders: dict[str, list[str]], *, removed: set[str] | None = None
+    ) -> None:
+        """Upsert only supplied users; absent users are never implicit deletions."""
         from sqlalchemy import delete
 
         from app.models.registry import DocumentFolderRow
 
+        removed = removed or set()
+        if removed.intersection(folders):
+            raise ValueError("Cannot update and remove the same folder owner")
+        if not folders and not removed:
+            return
         now = datetime.now(UTC).replace(tzinfo=None)
         with self._sessions() as db:
-            existing = {row.user_id: row for row in db.query(DocumentFolderRow)}
             for user_id, paths in folders.items():
-                row = existing.pop(user_id, None)
+                row = db.get(DocumentFolderRow, user_id)
                 if row is None:
                     db.add(DocumentFolderRow(user_id=user_id, folders=list(paths), updated_at=now))
                 elif list(row.folders or []) != list(paths):
                     row.folders = list(paths)
                     row.updated_at = now
-            if existing:
+            if removed:
                 db.execute(
-                    delete(DocumentFolderRow).where(DocumentFolderRow.user_id.in_(list(existing)))
+                    delete(DocumentFolderRow).where(DocumentFolderRow.user_id.in_(removed))
                 )
             _bump(db, REGISTRY_VERSION)
             db.commit()
@@ -254,16 +432,9 @@ def _version(db, name: str) -> int:
 
 
 def _bump(db, name: str) -> int:
-    from app.models.registry import SharedVersion
+    from app.services.shared_versions import _bump_sync
 
-    row = db.get(SharedVersion, name)
-    if row is None:
-        row = SharedVersion(name=name, version=0)
-        db.add(row)
-    row.version = int(row.version or 0) + 1
-    row.updated_at = datetime.now(UTC).replace(tzinfo=None)
-    db.flush()
-    return int(row.version)
+    return _bump_sync(db, name)
 
 
 def import_json_into_database(
@@ -284,7 +455,7 @@ def import_json_into_database(
         return result
     documents = json_store.load_documents() if has_index else {}
     folders = json_store.load_folders() if has_folders else {}
-    db_store.save_documents(documents, dict(documents), set())
+    db_store.save_documents(documents, dict(documents), set(), expected={})
     if folders:
         db_store.save_folders(folders)
     stamp = time.strftime("%Y%m%d-%H%M%S")
