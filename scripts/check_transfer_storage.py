@@ -1,4 +1,4 @@
-"""Offline operator check of a pending transfer. Never repairs or resolves it."""
+"""Offline operator check or storage recovery. Never resolves the journal."""
 
 from __future__ import annotations
 
@@ -13,7 +13,11 @@ from transfer_storage import StorageMismatch, verify_storage
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--operation", required=True, help="Active journal operation ID")
+    parser.add_argument("--recover", action="store_true", help="Repair storage to registry scope")
+    parser.add_argument("--ciphertext-sha256", help="Digest from a trusted encrypted backup")
     args = parser.parse_args()
+    if args.recover != bool(args.ciphertext_sha256):
+        parser.error("--recover and --ciphertext-sha256 must be supplied together")
     if os.name != "posix":
         parser.error("This command requires POSIX offline locking")
     import fcntl
@@ -60,17 +64,29 @@ def main() -> None:
                 if doc.status not in (DocumentStatus.INDEXED, DocumentStatus.FAILED):
                     raise StorageMismatch("Document is not in a stable indexing state")
                 other = target[0] if actual == source else source[0]
-                chunks = verify_storage(
+                scope = dict(
                     upload_root=root, vector_path=Path(settings.sqlite_vector_path),
                     document_id=doc.id, filename=doc.filename, owner=doc.user_id,
                     matter=doc.matter_id, other_owner=other, size=doc.size,
                     indexed=doc.status == DocumentStatus.INDEXED, authenticate=authenticate,
                 )
+                if args.recover:
+                    from recover_transfer_storage import recover_storage
+
+                    other_matter = target[1] if actual == source else source[1]
+                    chunks = recover_storage(
+                        other_matter=other_matter,
+                        ciphertext_sha256=args.ciphertext_sha256,
+                        **scope,
+                    )
+                else:
+                    chunks = verify_storage(**scope)
                 result = {
                     "operation": op.id,
                     "registry_endpoint": "source" if actual == source else "target",
                     "matching_chunks": chunks,
                     "file_authenticated": True,
+                    "storage_recovery_requested": args.recover,
                     "journal_resolved": False,
                 }
         print(json.dumps(result))

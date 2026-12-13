@@ -60,3 +60,31 @@ chunk exists, validate other derived tables or clear the startup gate.
 Use the offline vector repair utility on consistent backup copies if needed.
 A positive report is evidence for operator reconciliation, not authorization
 to mark an ownership transfer complete. Online transfers remain disabled.
+
+
+## Offline retryable storage recovery
+
+After stopping every worker, preserve consistent encrypted backups of the
+registry, journal, vector database (including WAL), and upload volume.
+Check the operation first using the read-only command above. If the registry
+is authoritative and the only inconsistencies are file location or vector
+scope between the recorded source and target, use:
+
+```sh
+PYTHONPATH=backend python scripts/check_transfer_storage.py --operation OPERATION_ID --recover --ciphertext-sha256 TRUSTED_BACKUP_SHA256
+```
+
+The digest must be from the known correct encrypted backup, not calculated
+from an untrusted candidate file. Both owner directories must exist on the
+same filesystem. Recovery authenticates ciphertext, refuses distinct duplicate
+files and unexpected vector scopes, updates SQLite tags transactionally,
+then safely relocates the ciphertext without overwriting existing files.
+An interruption between the vector commit and file move, or between hard
+link and unlink, can be retried with the same arguments. Legacy file layouts
+and other ambiguous states require manual recovery.
+
+This command changes offline storage, not the authoritative registry or the
+journal. It does not validate all derived records, prove all expected chunks
+exist, or certify a complete ownership transfer. The pending journal keeps
+startup blocked. Full integration and real process/power-loss testing remain
+required. Online transfers remain disabled.
