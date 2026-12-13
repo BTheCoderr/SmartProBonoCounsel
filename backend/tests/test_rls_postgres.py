@@ -460,3 +460,42 @@ async def test_document_folders_are_owner_only(rows, scoped_sessions):
                     delete(DocumentFolderRow).where(DocumentFolderRow.user_id.in_(owners))
                 )
                 await db.commit()
+
+
+async def test_transfer_journal_is_operator_only(scoped_sessions):
+    from app.models.transfer_journal import DocumentTransfer, TRANSFER_POLICY_STATEMENTS
+    from sqlalchemy import delete, select
+    from sqlalchemy.exc import DBAPIError
+
+    async with async_engine.begin() as conn:
+        for statement in TRANSFER_POLICY_STATEMENTS:
+            await conn.execute(text(statement))
+    operation = str(uuid.uuid4())
+    values = dict(
+        id=operation, document_id=operation, active_document_id=operation,
+        source_owner="alice", target_owner="bob", state="prepared",
+        revision=0, created_at=_now(), updated_at=_now(),
+    )
+    try:
+        with rls.bypassed("test transfer journal"):
+            async with scoped_sessions() as db:
+                db.add(DocumentTransfer(**values))
+                await db.commit()
+        with rls.scoped("alice"):
+            async with scoped_sessions() as db:
+                assert await db.get(DocumentTransfer, operation) is None
+                forged = dict(values, id=str(uuid.uuid4()), active_document_id=str(uuid.uuid4()))
+                db.add(DocumentTransfer(**forged))
+                with pytest.raises(DBAPIError):
+                    await db.commit()
+                await db.rollback()
+        with rls.bypassed("test journal recovery"):
+            async with scoped_sessions() as db:
+                assert (await db.execute(select(DocumentTransfer).where(
+                    DocumentTransfer.id == operation
+                ))).scalar_one().state == "prepared"
+    finally:
+        with rls.bypassed("test journal cleanup"):
+            async with scoped_sessions() as db:
+                await db.execute(delete(DocumentTransfer).where(DocumentTransfer.id == operation))
+                await db.commit()
