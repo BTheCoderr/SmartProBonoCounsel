@@ -357,6 +357,28 @@ class DocumentService:
         except Exception as e:  # noqa: BLE001 - the next refresh retries
             logger.warning(f"Could not read the document registry version: {e}")
 
+    async def _write_upload_record(self, doc: Document, expected: str | None) -> str:
+        """Persist only this upload; do not flush unrelated cached edits."""
+        store = getattr(self, "_store", None)
+        if isinstance(store, DatabaseRegistryStore):
+            try:
+                saved = await asyncio.to_thread(
+                    store.write_owned_document, doc, expected=expected
+                )
+            except Exception as e:
+                logger.error("Could not persist upload record %s", doc.id)
+                raise RegistryWriteError() from e
+            # Keep the legacy cache coherent during the migration. A detached
+            # copy prevents in-flight indexing changes from becoming dirty
+            # global-cache entries before this upload commits them.
+            self._documents[doc.id] = doc.model_copy(deep=True)
+            self._snapshot[doc.id] = saved
+            self._last_version_check = 0.0
+            return saved
+        self.documents[doc.id] = doc
+        self._save_index()
+        return document_json(doc)
+
     def _get_user_documents(self, user_id: str) -> dict[str, Document]:
         """Get all documents belonging to a specific user."""
         return {doc_id: doc for doc_id, doc in self.documents.items() if doc.user_id == user_id}
@@ -616,7 +638,7 @@ class DocumentService:
         # oversubscribe the allowance while a file is being written/indexed.
         async with self._hosted_upload_lock:
             if storage_limit:
-                used = sum(doc.size for doc in self._get_user_documents(user_id).values())
+                used = sum(doc.size for doc in await self._read_visible_documents(user_id))
                 if used + len(file_content) > storage_limit:
                     raise RateLimitedError(
                         "Document storage allowance reached. Delete a document and try again."
@@ -660,7 +682,9 @@ class DocumentService:
                 makes the document visible to every member of that matter.
         """
 
+        candidates = await self._read_visible_documents(user_id)
         existing_doc = self._find_replaceable(
+            candidates=candidates,
             filename=filename,
             source=source,
             user_id=user_id,
@@ -698,11 +722,11 @@ class DocumentService:
             created_at=datetime.now(UTC),
             metadata=metadata or {},
         )
-        self.documents[doc_id] = doc
+        persisted: str | None = None
         try:
-            self._save_index()
+            persisted = await self._write_upload_record(doc, None)
         except RegistryWriteError:
-            await self._discard_unpersisted(doc, file_path)
+            await self._discard_unpersisted(doc, file_path, expected=persisted)
             raise
 
         try:
@@ -720,9 +744,9 @@ class DocumentService:
                     # and an operator can act on, not only in prose.
                     doc.metadata["needs_ocr"] = True
                 try:
-                    self._save_index()
+                    persisted = await self._write_upload_record(doc, persisted)
                 except RegistryWriteError:
-                    await self._discard_unpersisted(doc, file_path)
+                    await self._discard_unpersisted(doc, file_path, expected=persisted)
                     raise
                 return doc
             if extraction.warnings:
@@ -763,27 +787,45 @@ class DocumentService:
             doc.metadata["error"] = _humanize_indexing_error(e)
 
         try:
-            self._save_index()
+            persisted = await self._write_upload_record(doc, persisted)
         except RegistryWriteError:
-            # The upload would look complete to this process and vanish on
-            # restart, leaving its file and vectors orphaned. Undo it instead.
-            await self._discard_unpersisted(doc, file_path)
+            await self._discard_unpersisted(doc, file_path, expected=persisted)
             raise
 
         if existing_doc and doc.status == DocumentStatus.INDEXED:
-            await self._retire_replaced(existing_doc, doc)
+            await self._retire_replaced(existing_doc, doc, expected=persisted)
         return doc
 
-    async def _discard_unpersisted(self, doc: Document, file_path: str) -> None:
-        """Undo an upload whose registry entry could not be written: drop it
-        from memory and remove its vectors and stored file, best effort."""
-        self.documents.pop(doc.id, None)
-        # The first write may have persisted the PROCESSING row: try once to
-        # bring the file back in line so a restart does not resurrect it.
-        try:
-            self._save_index()
-        except RegistryWriteError:
-            logger.error(f"Registry still unwritable; row for {doc.id} may survive a restart")
+    async def _discard_unpersisted(
+        self, doc: Document, file_path: str, *, expected: str | None = None
+    ) -> None:
+        """Undo an upload without deleting data belonging to a newer record."""
+        store = getattr(self, "_store", None)
+        if isinstance(store, DatabaseRegistryStore):
+            # An ambiguous insert failure or changed record must not cause
+            # destructive cleanup. Leave the file for operator reconciliation.
+            if expected is None:
+                logger.error("Unconfirmed upload %s retained for reconciliation", doc.id)
+                return
+            try:
+                removed = await asyncio.to_thread(
+                    store.discard_owned_document, doc, expected=expected
+                )
+            except Exception:
+                logger.error("Upload %s retained after registry failure", doc.id)
+                return
+            if not removed:
+                logger.error("Changed upload %s retained for reconciliation", doc.id)
+                return
+            self._documents.pop(doc.id, None)
+            self._snapshot.pop(doc.id, None)
+            self._last_version_check = 0.0
+        else:
+            self.documents.pop(doc.id, None)
+            try:
+                self._save_index()
+            except RegistryWriteError:
+                logger.error(f"Registry still unwritable; row for {doc.id} may survive a restart")
         if rag_service is not None and doc.status == DocumentStatus.INDEXED:
             try:
                 await rag_service.delete_document(doc.id)
@@ -804,6 +846,7 @@ class DocumentService:
         matter_id: str | None,
         source_id: str | None,
         metadata: dict[str, Any] | None,
+        candidates: list[Document] | None = None,
     ) -> Document | None:
         """The existing document a new upload supersedes, if any.
 
@@ -820,7 +863,7 @@ class DocumentService:
         remote_id = source_id or (metadata or {}).get("source_id")
         new_folder = self._derive_folder(None, metadata, source).rstrip("/")
         fallback: Document | None = None
-        for doc in self.documents.values():
+        for doc in candidates if candidates is not None else self.documents.values():
             if doc.user_id != user_id or doc.source != source:
                 continue
             if (doc.matter_id or None) != (matter_id or None):
@@ -838,7 +881,9 @@ class DocumentService:
                 fallback = doc
         return fallback
 
-    async def _retire_replaced(self, old: Document, new: Document) -> None:
+    async def _retire_replaced(
+        self, old: Document, new: Document, *, expected: str | None = None
+    ) -> None:
         """Delete a document that a successful re-upload has superseded."""
         try:
             deleted = await self.delete_document(old.id, old.user_id)
@@ -855,7 +900,7 @@ class DocumentService:
         if not deleted:
             return
         new.metadata["replaced_document_id"] = old.id
-        self._save_index()
+        await self._write_upload_record(new, expected)
         logger.info(f"Document {old.id} replaced by re-upload {new.id}")
         try:
             from app.services.audit import AuditEventType, audit_service

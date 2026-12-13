@@ -215,3 +215,9 @@ between row ownership columns and the serialized document. These are application
 query constraints, not PostgreSQL RLS. Other reads, mutations, startup and
 maintenance still use the global registry; H-03 remains open until those paths
 are migrated and forced PostgreSQL policies are tested under a non-superuser.
+
+Upload insertion and status updates now target a single owner record, with an
+expected-state check and PostgreSQL row lock. A changed row or ambiguous
+failed insert is retained for reconciliation rather than destructively cleaned
+up. The existing global registry is still used by deletion, transfer, hold,
+reindex and other legacy mutation paths. This is not complete registry RLS.

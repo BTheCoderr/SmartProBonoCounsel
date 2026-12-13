@@ -154,6 +154,71 @@ class DatabaseRegistryStore:
                     logger.error(f"Document registry row {row.id} is unreadable: {e}")
             return out
 
+    def write_owned_document(self, doc: Document, *, expected: str | None) -> str:
+        """Insert a new record or update exactly the previously read owner row.
+
+        A stale update never recreates a deleted row or overwrites a newer
+        record. PostgreSQL locks the candidate until the transaction commits.
+        The caller must already have authorized the owner and matter.
+        """
+        from app.models.registry import DocumentRegistryRow
+
+        current = document_json(doc)
+        with self._sessions() as db:
+            row = (
+                db.query(DocumentRegistryRow)
+                .filter(DocumentRegistryRow.id == doc.id)
+                .with_for_update()
+                .one_or_none()
+            )
+            if expected is None:
+                if row is not None:
+                    raise ValueError("Document already exists")
+                db.add(
+                    DocumentRegistryRow(
+                        id=doc.id,
+                        user_id=doc.user_id,
+                        matter_id=doc.matter_id,
+                        data=doc.model_dump(mode="json"),
+                    )
+                )
+            else:
+                if (
+                    row is None
+                    or row.user_id != doc.user_id
+                    or document_json(Document(**row.data)) != expected
+                ):
+                    raise ValueError("Document changed concurrently")
+                row.data = doc.model_dump(mode="json")
+                row.matter_id = doc.matter_id
+                row.updated_at = datetime.now(UTC).replace(tzinfo=None)
+            _bump(db, REGISTRY_VERSION)
+            db.commit()
+        return current
+
+    def discard_owned_document(self, doc: Document, *, expected: str) -> bool:
+        """Delete an upload's last committed state only if it is unchanged."""
+        from app.models.registry import DocumentRegistryRow
+
+        with self._sessions() as db:
+            row = (
+                db.query(DocumentRegistryRow)
+                .filter(DocumentRegistryRow.id == doc.id)
+                .with_for_update()
+                .one_or_none()
+            )
+            if row is None:
+                return True
+            if (
+                row.user_id != doc.user_id
+                or document_json(Document(**row.data)) != expected
+            ):
+                return False
+            db.delete(row)
+            _bump(db, REGISTRY_VERSION)
+            db.commit()
+            return True
+
     def load_visible_documents(
         self,
         user_id: str,

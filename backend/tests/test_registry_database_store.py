@@ -255,3 +255,38 @@ async def test_scoped_read_paths_bypass_stale_global_registry(sessions, tmp_path
             "alice", accessible_matter_ids={"matter-1"}
         )) == {"mine", "shared"}
         assert await svc.get_document_text("private", "alice") is None
+
+
+def test_owned_document_write_rejects_stale_and_foreign_updates(sessions):
+    store = DatabaseRegistryStore(sessions)
+    original = _doc("a", "alice")
+    expected = store.write_owned_document(original, expected=None)
+    updated = original.model_copy(update={"chunk_count": 12})
+    current = store.write_owned_document(updated, expected=expected)
+    with pytest.raises(ValueError, match="changed concurrently"):
+        store.write_owned_document(original, expected=expected)
+    foreign = updated.model_copy(update={"user_id": "bob"})
+    with pytest.raises(ValueError, match="changed concurrently"):
+        store.write_owned_document(foreign, expected=current)
+    assert not store.discard_owned_document(updated, expected=expected)
+    assert store.load_visible_documents("alice")[0].chunk_count == 12
+    assert store.discard_owned_document(updated, expected=current)
+    with pytest.raises(ValueError, match="changed concurrently"):
+        store.write_owned_document(updated, expected=current)
+
+
+@pytest.mark.asyncio
+async def test_upload_record_writes_do_not_flush_unrelated_dirty_cache(sessions, tmp_path):
+    svc = _service(sessions, tmp_path)
+    unrelated = _doc("other", "bob")
+    svc._store.save_documents({"other": unrelated}, {"other": unrelated}, set())
+    svc._documents["other"] = unrelated.model_copy(update={"chunk_count": 999})
+    upload = _doc("new", "alice", status=DocumentStatus.PROCESSING)
+    with patch.object(svc, "_save_index", side_effect=AssertionError("global write")):
+        expected = await svc._write_upload_record(upload, None)
+        upload.status = DocumentStatus.INDEXED
+        # The legacy cache must contain the persisted state, not the live upload.
+        assert svc._documents["new"].status == DocumentStatus.PROCESSING
+        await svc._write_upload_record(upload, expected)
+    assert svc._store.load_visible_documents("bob")[0].chunk_count == 3
+    assert svc._store.load_visible_documents("alice")[0].status == DocumentStatus.INDEXED
