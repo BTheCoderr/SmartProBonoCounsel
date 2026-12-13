@@ -52,6 +52,10 @@ async def _rls_installed():
         await conn.run_sync(Base.metadata.create_all)
         for statement in rls.rls_enable_statements():
             await conn.execute(text(statement))
+        from app.models.transfer_journal import TRANSFER_POLICY_STATEMENTS
+
+        for statement in TRANSFER_POLICY_STATEMENTS:
+            await conn.execute(text(statement))
         exists = (
             await conn.execute(text("SELECT 1 FROM pg_roles WHERE rolname = :r"), {"r": _ROLE})
         ).first()
@@ -499,3 +503,31 @@ async def test_transfer_journal_is_operator_only(scoped_sessions):
             async with scoped_sessions() as db:
                 await db.execute(delete(DocumentTransfer).where(DocumentTransfer.id == operation))
                 await db.commit()
+
+
+@pytest.mark.parametrize("change,restore", [
+    ("ALTER TABLE document_folders DISABLE ROW LEVEL SECURITY",
+     "ALTER TABLE document_folders ENABLE ROW LEVEL SECURITY"),
+    ("ALTER TABLE document_folders NO FORCE ROW LEVEL SECURITY",
+     "ALTER TABLE document_folders FORCE ROW LEVEL SECURITY"),
+    ("DROP POLICY document_folders_scope ON document_folders",
+     "CREATE POLICY document_folders_scope ON document_folders "
+     "USING (app_rls_visible(user_id, NULL)) WITH CHECK (app_rls_visible(user_id, NULL))"),
+    ("CREATE POLICY unexpected_access ON document_folders USING (true)",
+     "DROP POLICY unexpected_access ON document_folders"),
+])
+async def test_rls_probe_detects_incomplete_catalog(scoped_sessions, change, restore):
+    async with async_engine.begin() as conn:
+        await conn.execute(text(change))
+    try:
+        async with scoped_sessions() as db:
+            status = await rls.rls_status(db)
+        assert status["enforced"] is False
+        assert "document_folders" in status["incomplete_policies"]
+        with pytest.raises(rls.RLSNotEnforcedError):
+            rls.require_enforced(status, production=True, required=True)
+    finally:
+        async with async_engine.begin() as conn:
+            await conn.execute(text(restore))
+    async with scoped_sessions() as db:
+        assert (await rls.rls_status(db))["enforced"] is True

@@ -250,3 +250,14 @@ Shared registry, permission and legal-hold version counters use one atomic
 SQL upsert to avoid losing concurrent increments; legacy cache writes no
 longer acknowledge an unseen post-commit version. PostgreSQL concurrency
 and full-suite verification are still required.
+
+### PostgreSQL policy coverage probe
+
+The startup RLS probe now checks the role and the catalog of expected
+policies, including document folders and the transfer journal. A missing,
+disabled, unforced or unexpected policy is treated as unenforced. This
+structural probe does not prove policy expressions are correct, does not
+protect unfenced tables such as document_registry, and does not replace
+the non-superuser cross-tenant integration suite. Custom additional policies
+require review before using this draft; they are deliberately refused by
+the production enforcement gate.
