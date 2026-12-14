@@ -716,7 +716,9 @@ class SQLiteDB(VectorDBBase):
 
     async def update_document_matter(self, document_id: str, matter_id: str | None) -> bool:
         try:
-            await asyncio.to_thread(self.index.retag_everywhere, document_id, matter=matter_id or "")
+            await asyncio.to_thread(
+                self.index.retag_everywhere, document_id, matter=matter_id or ""
+            )
             return True
         except (sqlite3.Error, ValueError):
             logger.exception("SQLite matter update failed")
