@@ -114,12 +114,10 @@ def _tenant_candidates(condition: dict) -> list[tuple[str, str]]:
 # Fixed SQL identifiers and one JSON-bound array per tenant type avoid
 # interpolation of user values and SQLite's variable-count limit.
 _USER_CANDIDATES = (
-    "SELECT rowid FROM chunks WHERE collection=? AND user_id IN "
-    "(SELECT value FROM json_each(?))"
+    "SELECT rowid FROM chunks WHERE collection=? AND user_id IN (SELECT value FROM json_each(?))"
 )
 _MATTER_CANDIDATES = (
-    "SELECT rowid FROM chunks WHERE collection=? AND matter_id IN "
-    "(SELECT value FROM json_each(?))"
+    "SELECT rowid FROM chunks WHERE collection=? AND matter_id IN (SELECT value FROM json_each(?))"
 )
 
 
