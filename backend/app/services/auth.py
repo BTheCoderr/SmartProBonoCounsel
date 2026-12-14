@@ -461,7 +461,9 @@ class AuthService:
                 return bool(redis_client.exists(f"revoked_user:{user_id}"))
             except (RedisError, ConnectionError, TimeoutError, OSError):
                 if not settings.debug:
-                    raise HTTPException(status_code=503, detail="Session verification unavailable") from None
+                    raise HTTPException(
+                        status_code=503, detail="Session verification unavailable"
+                    ) from None
         if not settings.debug:
             raise HTTPException(status_code=503, detail="Session verification unavailable")
         return False
