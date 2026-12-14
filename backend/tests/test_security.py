@@ -710,7 +710,14 @@ class TestRateLimitBuckets:
     def test_every_rule_names_a_real_route(self, app):
         """A rule for a route that does not exist is dead configuration."""
         limiter = self._limiter()
-        paths = set(app.openapi()["paths"])
+        # OpenAPI names parameters by purpose; runtime buckets use {id}.
+        paths = {
+            "/".join(
+                "{id}" if part.startswith("{") and part.endswith("}") else part
+                for part in path.split("/")
+            )
+            for path in app.openapi()["paths"]
+        }
         for pattern in limiter.limits:
             if pattern == "default":
                 continue
