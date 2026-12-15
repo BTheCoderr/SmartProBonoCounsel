@@ -325,7 +325,6 @@ async def lifespan(app: FastAPI):
         except Exception as _rec_err:  # repair is best-effort
             logger.error(f"Index reconciliation failed: {_rec_err}")
 
-
     # The Chroma vector store owns its own storage format and is NOT app-layer
     # encrypted; derived embeddings/chunks of privileged text live there. In
     # production this is gated at startup by DISK_ENCRYPTION_ACKNOWLEDGED (see
