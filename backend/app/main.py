@@ -325,7 +325,6 @@ async def lifespan(app: FastAPI):
         except Exception as _rec_err:  # repair is best-effort
             logger.error(f"Index reconciliation failed: {_rec_err}")
 
-    app.state.index_reconcile_task = asyncio.create_task(_reconcile_index())
 
     # The Chroma vector store owns its own storage format and is NOT app-layer
     # encrypted; derived embeddings/chunks of privileged text live there. In
@@ -517,11 +516,16 @@ async def lifespan(app: FastAPI):
     retention_task = asyncio.create_task(_audit_retention_loop())
     matter_retention_task = asyncio.create_task(_retention_loop())
 
+    # Start reconciliation only after schema initialization, registry migration,
+    # and startup security checks. Its synchronous registry writes must not
+    # contend with startup database transactions.
+    app.state.index_reconcile_task = asyncio.create_task(_reconcile_index())
+
     yield
 
     # Shutdown
     logger.info("Shutting down...")
-    for task in (retention_task, matter_retention_task):
+    for task in (app.state.index_reconcile_task, retention_task, matter_retention_task):
         task.cancel()
         with suppress(asyncio.CancelledError):
             await task
