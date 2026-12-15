@@ -129,3 +129,34 @@ not a distributed lock across differently configured volumes or hosts.
 Never unlink the lock file to get past a running worker. A normal process
 exit releases its kernel lock even if the file remains. Stop all workers
 before upgrading or running recovery.
+
+## Restricted offline same-owner matter move
+
+For a stopped, single-host instance with both SQLite registry and SQLite
+vectors, an authorized operator can now change a fully indexed document's
+matter without changing its owner. Make consistent encrypted backups of
+both databases, including WAL state, and uploads before proceeding. Review
+untracked derived content and the intended destination's access rights.
+
+```sh
+PYTHONPATH=backend python scripts/move_document_offline.py --document DOCUMENT_ID --target-matter MATTER_ID --ciphertext-sha256 TRUSTED_BACKUP_SHA256 --confirm-untracked-content-reviewed
+```
+
+Use `--personal` instead of `--target-matter` for owner-only scope. The
+command requires an active owner account, membership in the applicable
+matters, no ethical wall, no legal hold, no known derived references, and
+verified source file and vector metadata. It rejects pending transfers.
+The encrypted file stays in the owner's directory. An intent commits
+before vector retagging; only after target verification does one registry
+transaction change the scope, bump the version and finalize the journal.
+A failure after intent creation keeps the original registry authoritative
+and blocks startup until offline recovery. Consult the pending journal and
+use the existing source rollback procedure; do not simply clear the intent.
+
+This path is deliberately local and offline. It does not restore HTTP
+matter moves or account-to-account ownership transfers, does not cover
+PostgreSQL, and is not safe for independently configured workers or
+distributed volumes. The transaction coordinator has isolated SQLite
+tests using simplified vector callbacks; full command integration with
+actual application schema, encrypted file verification and recovery remains
+a release gate. No real user document has been moved during development.

@@ -350,3 +350,14 @@ SELECT FOR UPDATE; the explicit BEGIN IMMEDIATE prevents two writers from
 both accepting the same old state. PostgreSQL continues using row locks.
 This is registry transaction protection only, not a solution for
 cross-store document deletion or transfer consistency.
+
+### Offline same-owner moves (restricted)
+
+A local SQLite-only operator command can journal a same-owner matter
+change while all application workers are stopped. The original registry
+scope remains authoritative until verified vector retagging completes;
+registry scope, version and journal terminal state commit together.
+A failed post-intent operation blocks startup pending recovery. The
+command refuses legal holds, ethical walls, missing memberships, known
+derived references and unverifiable storage. Online transfers remain
+disabled. Full command integration is outstanding.
