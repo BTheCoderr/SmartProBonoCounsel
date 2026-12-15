@@ -212,10 +212,7 @@ class DatabaseRegistryStore:
             )
             if row is None:
                 return True
-            if (
-                row.user_id != doc.user_id
-                or document_json(Document(**row.data)) != expected
-            ):
+            if row.user_id != doc.user_id or document_json(Document(**row.data)) != expected:
                 return False
             db.delete(row)
             _bump(db, REGISTRY_VERSION)
@@ -314,7 +311,10 @@ class DatabaseRegistryStore:
                 from app.services.registry_concurrency import lock_expected_rows
 
                 locked = lock_expected_rows(
-                    db, DocumentRegistryRow, expected, set(changed) | removed,
+                    db,
+                    DocumentRegistryRow,
+                    expected,
+                    set(changed) | removed,
                     lambda row: document_json(Document(**row.data)),
                 )
             for doc_id, doc in changed.items():
@@ -354,9 +354,7 @@ class DatabaseRegistryStore:
                 _bump(db, REGISTRY_VERSION)
                 db.commit()
 
-    def move_owner_document_folder(
-        self, user_id: str, doc_id: str, path: str | None
-    ) -> bool:
+    def move_owner_document_folder(self, user_id: str, doc_id: str, path: str | None) -> bool:
         from app.services.folder_transactions import move_document_folder
 
         with self._sessions() as db:
@@ -396,9 +394,7 @@ class DatabaseRegistryStore:
                     row.folders = list(paths)
                     row.updated_at = now
             if removed:
-                db.execute(
-                    delete(DocumentFolderRow).where(DocumentFolderRow.user_id.in_(removed))
-                )
+                db.execute(delete(DocumentFolderRow).where(DocumentFolderRow.user_id.in_(removed)))
             _bump(db, REGISTRY_VERSION)
             db.commit()
 

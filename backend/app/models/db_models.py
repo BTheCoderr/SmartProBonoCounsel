@@ -6,6 +6,7 @@ SQLAlchemy ORM Models — backwards-compatibility re-exports.
 Models are split by domain into separate files within this package.
 This file re-exports everything so existing imports continue to work.
 """
+
 from app.models.audit import AuditLog  # noqa: F401
 from app.models.auth import User  # noqa: F401
 from app.models.base import Base  # noqa: F401

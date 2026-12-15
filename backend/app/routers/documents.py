@@ -224,12 +224,15 @@ async def create_folder(
 ) -> dict:
     """Create a knowledge-base folder."""
     try:
-        path = await asyncio.to_thread(document_service.create_folder, current_user.user_id, body.name)
+        path = await asyncio.to_thread(
+            document_service.create_folder, current_user.user_id, body.name
+        )
     except ValueError as e:
         raise BadRequestError(str(e))
-    return {"path": path, "folders": await asyncio.to_thread(
-        document_service.list_folders, current_user.user_id
-    )}
+    return {
+        "path": path,
+        "folders": await asyncio.to_thread(document_service.list_folders, current_user.user_id),
+    }
 
 
 @router.delete("/folders")
@@ -252,9 +255,10 @@ async def delete_folder(
         ip_address=get_client_ip(request),
         details={"action": "folder_deleted"},
     )
-    return {"status": "deleted", "folders": await asyncio.to_thread(
-        document_service.list_folders, current_user.user_id
-    )}
+    return {
+        "status": "deleted",
+        "folders": await asyncio.to_thread(document_service.list_folders, current_user.user_id),
+    }
 
 
 # ── Failed deletions (literal path BEFORE the /{document_id} routes) ──

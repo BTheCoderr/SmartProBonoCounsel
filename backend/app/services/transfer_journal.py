@@ -35,8 +35,14 @@ class TransferJournal:
     def __init__(self, sessions):
         self._sessions = sessions
 
-    def begin(self, document_id: str, source_owner: str, target_owner: str,
-              source_matter: str | None, target_matter: str | None) -> str:
+    def begin(
+        self,
+        document_id: str,
+        source_owner: str,
+        target_owner: str,
+        source_matter: str | None,
+        target_matter: str | None,
+    ) -> str:
         _operator()
         for value in (document_id, source_owner, target_owner):
             if not isinstance(value, str) or not value or len(value) > 64:
@@ -49,12 +55,21 @@ class TransferJournal:
         operation = str(uuid4())
         now = _now()
         with self._sessions() as db:
-            db.add(DocumentTransfer(
-                id=operation, document_id=document_id, active_document_id=document_id,
-                source_owner=source_owner, target_owner=target_owner,
-                source_matter=source_matter, target_matter=target_matter,
-                state="prepared", revision=0, created_at=now, updated_at=now,
-            ))
+            db.add(
+                DocumentTransfer(
+                    id=operation,
+                    document_id=document_id,
+                    active_document_id=document_id,
+                    source_owner=source_owner,
+                    target_owner=target_owner,
+                    source_matter=source_matter,
+                    target_matter=target_matter,
+                    state="prepared",
+                    revision=0,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
             try:
                 db.commit()
             except IntegrityError as exc:
@@ -64,11 +79,15 @@ class TransferJournal:
     def pending(self) -> list[dict]:
         _operator()
         with self._sessions() as db:
-            rows = db.execute(select(DocumentTransfer).where(
-                DocumentTransfer.active_document_id.is_not(None)
-            ).order_by(DocumentTransfer.created_at)).scalars()
-            return [{col.name: getattr(row, col.name) for col in DocumentTransfer.__table__.columns}
-                    for row in rows]
+            rows = db.execute(
+                select(DocumentTransfer)
+                .where(DocumentTransfer.active_document_id.is_not(None))
+                .order_by(DocumentTransfer.created_at)
+            ).scalars()
+            return [
+                {col.name: getattr(row, col.name) for col in DocumentTransfer.__table__.columns}
+                for row in rows
+            ]
 
     def advance(self, operation: str, *, state: str, revision: int, target: str) -> int:
         """CAS progress; callers must verify the external side effect first."""
@@ -79,12 +98,16 @@ class TransferJournal:
         if target in _TERMINAL:
             changes["active_document_id"] = None
         with self._sessions() as db:
-            result = db.execute(update(DocumentTransfer).where(
-                DocumentTransfer.id == operation,
-                DocumentTransfer.state == state,
-                DocumentTransfer.revision == revision,
-                DocumentTransfer.active_document_id.is_not(None),
-            ).values(**changes))
+            result = db.execute(
+                update(DocumentTransfer)
+                .where(
+                    DocumentTransfer.id == operation,
+                    DocumentTransfer.state == state,
+                    DocumentTransfer.revision == revision,
+                    DocumentTransfer.active_document_id.is_not(None),
+                )
+                .values(**changes)
+            )
             if result.rowcount != 1:
                 raise TransferConflict("Transfer state changed; reload before proceeding")
             db.commit()

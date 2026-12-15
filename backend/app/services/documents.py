@@ -374,9 +374,7 @@ class DocumentService:
         store = getattr(self, "_store", None)
         if isinstance(store, DatabaseRegistryStore):
             try:
-                saved = await asyncio.to_thread(
-                    store.write_owned_document, doc, expected=expected
-                )
+                saved = await asyncio.to_thread(store.write_owned_document, doc, expected=expected)
             except Exception as e:
                 logger.error("Could not persist upload record %s", doc.id)
                 raise RegistryWriteError() from e
@@ -497,7 +495,9 @@ class DocumentService:
     def move_document(self, doc_id: str, user_id: str, folder_path: str | None) -> bool:
         """Move a document into a folder (None / '' / '/' = General/root). Owner-scoped."""
         if isinstance(getattr(self, "_store", None), DatabaseRegistryStore):
-            path = self._normalize_folder(folder_path) if folder_path and folder_path != "/" else None
+            path = (
+                self._normalize_folder(folder_path) if folder_path and folder_path != "/" else None
+            )
             try:
                 found = self._store.move_owner_document_folder(user_id, doc_id, path)
             except Exception as e:
@@ -1408,8 +1408,13 @@ class DocumentService:
         return {step: bool(recorded.get(step)) for step in DELETION_STEPS}
 
     async def _record_deletion_failure(
-        self, doc: Document, progress: dict[str, bool], step: str, error: str,
-        *, expected: str | None = None,
+        self,
+        doc: Document,
+        progress: dict[str, bool],
+        step: str,
+        error: str,
+        *,
+        expected: str | None = None,
     ) -> None:
         """Keep the document listed as DELETE_FAILED with what did and did not
         complete, persisted so the failure survives a restart."""
@@ -1459,7 +1464,10 @@ class DocumentService:
                     raise DocumentDeletionError(message) from e
                 if removed is False:
                     await self._record_deletion_failure(
-                        doc, progress, "vectors", "the vector store refused the delete",
+                        doc,
+                        progress,
+                        "vectors",
+                        "the vector store refused the delete",
                         expected=expected,
                     )
                     raise DocumentDeletionError(message)
@@ -1846,9 +1854,7 @@ class DocumentService:
 
         return DocumentTreeResponse(
             tree=root_items,
-            total_documents=len(
-                [d for d in user_docs if d.status == DocumentStatus.INDEXED]
-            ),
+            total_documents=len([d for d in user_docs if d.status == DocumentStatus.INDEXED]),
             total_folders=len(folders),
             sources=list(sources),
         )
@@ -1951,10 +1957,11 @@ class DocumentService:
                     store.load_visible_documents,
                     user_id,
                     accessible_matter_ids,
-                    document_ids=unique[offset:offset + 400],
+                    document_ids=unique[offset : offset + 400],
                 )
                 by_id.update(
-                    (doc.id, doc) for doc in batch
+                    (doc.id, doc)
+                    for doc in batch
                     if self._can_access(doc, user_id, accessible_matter_ids)
                 )
             return [by_id[doc_id] for doc_id in doc_ids if doc_id in by_id]

@@ -27,16 +27,29 @@ return 1
 """
 
 
-def transition(client, device_key: str, user_key: str, device_hash: str,
-               *, expected: dict | None, replacement: dict | None, ttl: int) -> bool:
+def transition(
+    client,
+    device_key: str,
+    user_key: str,
+    device_hash: str,
+    *,
+    expected: dict | None,
+    replacement: dict | None,
+    ttl: int,
+) -> bool:
     if expected is None and replacement is None:
         raise ValueError("Missing device code state")
     mode = "create" if expected is None else ("delete" if replacement is None else "update")
     try:
         result = client.eval(
-            _TRANSITION, 2, device_key, user_key, mode,
+            _TRANSITION,
+            2,
+            device_key,
+            user_key,
+            mode,
             json.dumps(expected) if expected is not None else "",
-            device_hash, json.dumps(replacement) if replacement is not None else "",
+            device_hash,
+            json.dumps(replacement) if replacement is not None else "",
             max(1, ttl),
         )
     except _ERRORS:

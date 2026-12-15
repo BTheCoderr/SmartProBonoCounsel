@@ -186,9 +186,7 @@ async def safe_download(
                 current = str(httpx.URL(current).join(location))
                 if hop_headers and _origin(current) != origin:
                     hop_headers = {
-                        k: v
-                        for k, v in hop_headers.items()
-                        if k.lower() not in _CREDENTIAL_HEADERS
+                        k: v for k, v in hop_headers.items() if k.lower() not in _CREDENTIAL_HEADERS
                     }
                 continue
             response.raise_for_status()

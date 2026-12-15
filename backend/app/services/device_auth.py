@@ -101,9 +101,13 @@ class DeviceAuthService:
         client = self._client()
         if client is not None:
             return transition(
-                client, self._device_key(device_hash),
-                self._user_code_key(state["user_code"]), device_hash,
-                expected=expected, replacement=state, ttl=self._ttl_left(state),
+                client,
+                self._device_key(device_hash),
+                self._user_code_key(state["user_code"]),
+                device_hash,
+                expected=expected,
+                replacement=state,
+                ttl=self._ttl_left(state),
             )
         with self._memory_lock:
             self._expire_memory()
@@ -154,14 +158,20 @@ class DeviceAuthService:
         client = self._client()
         if client is not None:
             return transition(
-                client, self._device_key(device_hash),
-                self._user_code_key(state["user_code"]), device_hash,
-                expected=state, replacement=None, ttl=self._ttl_left(state),
+                client,
+                self._device_key(device_hash),
+                self._user_code_key(state["user_code"]),
+                device_hash,
+                expected=state,
+                replacement=None,
+                ttl=self._ttl_left(state),
             )
         with self._memory_lock:
             self._expire_memory()
-            if (self._states.get(device_hash) != state
-                    or self._by_user_code.get(state["user_code"]) != device_hash):
+            if (
+                self._states.get(device_hash) != state
+                or self._by_user_code.get(state["user_code"]) != device_hash
+            ):
                 return False
             self._states.pop(device_hash, None)
             self._by_user_code.pop(state["user_code"], None)

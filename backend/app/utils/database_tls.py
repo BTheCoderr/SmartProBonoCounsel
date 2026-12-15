@@ -25,7 +25,9 @@ def postgres_tls_args(url: str, environ: Mapping[str, str], *, async_driver: boo
     if not verified:
         return {"ssl": False} if async_driver else {"sslmode": "disable", "gssencmode": "disable"}
     if not parsed.host or parsed.host.startswith("/") or "host" in parsed.query:
-        raise ValueError("Verified PostgreSQL TLS requires an explicit network hostname in DATABASE_URL")
+        raise ValueError(
+            "Verified PostgreSQL TLS requires an explicit network hostname in DATABASE_URL"
+        )
     ca_file = environ.get("DB_SSL_CA") or ssl.get_default_verify_paths().cafile
     if not ca_file:
         raise ValueError("No system CA bundle found; set DB_SSL_CA to a trusted PEM bundle")

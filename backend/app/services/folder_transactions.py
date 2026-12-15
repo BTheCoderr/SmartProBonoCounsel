@@ -23,18 +23,24 @@ def lock_owner_folders(db, user_id: str):
     else:
         raise ValueError("Unsupported registry database")
     table = DocumentFolderRow.__table__
-    db.execute(insert(table).values(user_id=user_id, folders=[], updated_at=_now())
-               .on_conflict_do_nothing(index_elements=[table.c.user_id]))
-    return db.execute(select(DocumentFolderRow).where(
-        DocumentFolderRow.user_id == user_id
-    ).with_for_update()).scalar_one()
+    db.execute(
+        insert(table)
+        .values(user_id=user_id, folders=[], updated_at=_now())
+        .on_conflict_do_nothing(index_elements=[table.c.user_id])
+    )
+    return db.execute(
+        select(DocumentFolderRow).where(DocumentFolderRow.user_id == user_id).with_for_update()
+    ).scalar_one()
 
 
 def _payload(row):
     data = row.data
-    if (not isinstance(data, dict) or data.get("id") != row.id
-            or data.get("user_id") != row.user_id
-            or (data.get("matter_id") or None) != (row.matter_id or None)):
+    if (
+        not isinstance(data, dict)
+        or data.get("id") != row.id
+        or data.get("user_id") != row.user_id
+        or (data.get("matter_id") or None) != (row.matter_id or None)
+    ):
         raise ValueError("Registry authorization metadata mismatch")
     path = data.get("folder_path")
     if path is not None and not isinstance(path, str):
@@ -52,9 +58,12 @@ def edit_folder(db, user_id: str, path: str, *, remove: bool) -> bool:
         folder_row.folders = new
         folder_row.updated_at = _now()
     if remove:
-        rows = db.execute(select(DocumentRegistryRow).where(
-            DocumentRegistryRow.user_id == user_id
-        ).order_by(DocumentRegistryRow.id).with_for_update()).scalars()
+        rows = db.execute(
+            select(DocumentRegistryRow)
+            .where(DocumentRegistryRow.user_id == user_id)
+            .order_by(DocumentRegistryRow.id)
+            .with_for_update()
+        ).scalars()
         for row in rows:
             data = _payload(row)
             current = data.get("folder_path")
@@ -68,9 +77,11 @@ def edit_folder(db, user_id: str, path: str, *, remove: bool) -> bool:
 def move_document_folder(db, user_id: str, doc_id: str, path: str | None) -> tuple[bool, bool]:
     """Return found/changed; never write a document belonging to another owner."""
     lock_owner_folders(db, user_id)
-    row = db.execute(select(DocumentRegistryRow).where(
-        DocumentRegistryRow.id == doc_id, DocumentRegistryRow.user_id == user_id
-    ).with_for_update()).scalar_one_or_none()
+    row = db.execute(
+        select(DocumentRegistryRow)
+        .where(DocumentRegistryRow.id == doc_id, DocumentRegistryRow.user_id == user_id)
+        .with_for_update()
+    ).scalar_one_or_none()
     if row is None:
         return False, False
     data = _payload(row)
