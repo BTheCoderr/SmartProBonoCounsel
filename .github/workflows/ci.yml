@@ -1048,8 +1048,7 @@ jobs:
           asyncio.run(main())
           PY
 
-      - name: Collect distribution review evidence from the running image
-        run: |
+          # Collect before the EXIT trap removes the running container.
           mkdir -p distribution-evidence
           docker cp counsel-ci-app:/app/LICENSE distribution-evidence/LICENSE
           docker cp counsel-ci-app:/app/NOTICE.md distribution-evidence/NOTICE.md
