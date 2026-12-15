@@ -27,6 +27,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.models.schemas import Document
+from app.services.registry_concurrency import reserve_registry_write
 
 logger = logging.getLogger(__name__)
 
@@ -165,6 +166,7 @@ class DatabaseRegistryStore:
 
         current = document_json(doc)
         with self._sessions() as db:
+            reserve_registry_write(db)
             row = (
                 db.query(DocumentRegistryRow)
                 .filter(DocumentRegistryRow.id == doc.id)
@@ -201,6 +203,7 @@ class DatabaseRegistryStore:
         from app.models.registry import DocumentRegistryRow
 
         with self._sessions() as db:
+            reserve_registry_write(db)
             row = (
                 db.query(DocumentRegistryRow)
                 .filter(DocumentRegistryRow.id == doc.id)

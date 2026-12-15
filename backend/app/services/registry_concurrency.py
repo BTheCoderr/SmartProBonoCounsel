@@ -10,6 +10,12 @@ class RegistryConflict(ValueError):
     """A cached write no longer matches the authoritative registry."""
 
 
+def reserve_registry_write(db: Any) -> None:
+    """Reserve SQLite's write transaction before reading a mutation target."""
+    if db.get_bind().dialect.name == "sqlite":
+        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+
+
 def lock_expected_rows(
     db: Any,
     model: Any,
@@ -26,8 +32,7 @@ def lock_expected_rows(
     """
     if not ids:
         return {}
-    if db.get_bind().dialect.name == "sqlite":
-        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+    reserve_registry_write(db)
     rows = {}
     for doc_id in sorted(ids):
         row = db.execute(

@@ -464,3 +464,28 @@ def test_folder_mutations_do_not_flush_unrelated_cached_edits(sessions, tmp_path
     assert stored["a"].folder_path is None
     assert stored["b"].folder_path == "/Cases"
     assert stored["b"].chunk_count == 3
+
+
+def test_concurrent_owned_writes_reject_stale_state(sessions):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    store = DatabaseRegistryStore(sessions)
+    original = _doc("concurrent")
+    expected = store.write_owned_document(original, expected=None)
+    barrier = Barrier(2)
+
+    def write(filename):
+        barrier.wait(timeout=5)
+        try:
+            store.write_owned_document(
+                original.model_copy(update={"filename": filename}), expected=expected
+            )
+        except ValueError:
+            return False
+        return True
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(write, ("one.pdf", "two.pdf"))) == [False, True]
+    assert store.load_documents()["concurrent"].filename in {"one.pdf", "two.pdf"}
+    assert store.version() == 2

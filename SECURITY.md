@@ -341,3 +341,12 @@ refresh token before the access token. These checks do not make multiple
 revocations or session-list mutations atomic, and do not guarantee Redis
 persistence after an acknowledged write. Session-list concurrency,
 file-backed persistence failures and live Redis integration remain open.
+
+### Individual registry write reservation
+
+Single-document writes and conditional registry deletions reserve SQLite's
+write transaction before reading the expected record. SQLite ignores
+SELECT FOR UPDATE; the explicit BEGIN IMMEDIATE prevents two writers from
+both accepting the same old state. PostgreSQL continues using row locks.
+This is registry transaction protection only, not a solution for
+cross-store document deletion or transfer consistency.
