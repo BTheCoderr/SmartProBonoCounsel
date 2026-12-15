@@ -146,6 +146,48 @@ jobs:
           print("iMac Compose configuration verified")
           '
 
+      - name: Exercise read-only iMac preflight with simulated host checks
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          test ! -e .env
+          trap 'rm -rf "$tmp"; rm -f .env' EXIT
+          python3 scripts/setup_production.py --create-env --domain counsel.example.com --disk-encrypted --env-file "$tmp/test.env"
+          cp "$tmp/test.env" .env
+          export REAL_DOCKER="$(command -v docker)"
+          mkdir "$tmp/bin"
+          printf '%s\n' '#!/bin/bash' 'echo "${MOCK_OS:-Darwin}"' > "$tmp/bin/uname"
+          printf '%s\n' '#!/bin/bash' 'echo "FileVault is ${MOCK_VAULT:-On}."' > "$tmp/bin/fdesetup"
+          printf '%s\n' '#!/bin/bash' 'exit "${MOCK_PORT:-1}"' > "$tmp/bin/lsof"
+          cat > "$tmp/bin/docker" <<'SH'
+          #!/bin/bash
+          case "$*" in
+            info) exit "${MOCK_ENGINE:-0}" ;;
+            "compose -p smartprobonocounsel -f docker-compose.prod.yml -f docker-compose.imac.yml config --quiet"|"compose -p smartprobonocounsel -f docker-compose.prod.yml -f docker-compose.imac.yml config --format json") exec "$REAL_DOCKER" "$@" ;;
+            "volume ls --format {{.Name}}"|"network ls --format {{.Name}}") exit 0 ;;
+            *) echo "Unexpected Docker operation" >&2; exit 99 ;;
+          esac
+          SH
+          chmod +x "$tmp/bin/"*
+          export PATH="$tmp/bin:$PATH"
+          bash scripts/prepare_imac_beta.sh
+          reject() {
+            local expected="$1"
+            shift
+            if "$@" > "$tmp/rejected.log" 2>&1; then
+              echo "Preflight unexpectedly accepted invalid host" >&2
+              exit 1
+            fi
+            grep -Fq "$expected" "$tmp/rejected.log"
+          }
+          reject "Run on the intended macOS host." env MOCK_OS=Linux bash scripts/prepare_imac_beta.sh
+          reject "FileVault not confirmed enabled." env MOCK_VAULT=Off bash scripts/prepare_imac_beta.sh
+          reject "Docker engine unavailable." env MOCK_ENGINE=1 bash scripts/prepare_imac_beta.sh
+          reject "Port 8080 already in use" env MOCK_PORT=0 bash scripts/prepare_imac_beta.sh
+          reject "Preflight only; no apply mode." bash scripts/prepare_imac_beta.sh --apply
+          cmp .env "$tmp/test.env"
+          echo "Simulated host preflight passed; physical macOS acceptance remains required."
+
       - name: Run Ruff (Linter)
         run: |
           ruff check backend/app scripts --output-format=github
