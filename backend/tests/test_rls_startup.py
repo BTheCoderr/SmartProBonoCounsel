@@ -60,8 +60,9 @@ def test_sqlite_vectors_require_single_worker(monkeypatch):
     from app import database, main
 
     monkeypatch.setattr(database, "IS_POSTGRES", True)
-    monkeypatch.setattr(main.settings, "redis_url", "redis://localhost:6379/0")
-    monkeypatch.setattr(main.settings, "vector_db", "sqlite")
+    monkeypatch.setattr(main, "settings", main.settings.model_copy(update={
+        "redis_url": "redis://localhost:6379/0", "vector_db": "sqlite"
+    }))
     assert "VECTOR_DB=sqlite requires a single process" in main.multi_process_requirements()
     with pytest.raises(RuntimeError, match="VECTOR_DB=sqlite"):
         main.check_single_process_deployment("2")

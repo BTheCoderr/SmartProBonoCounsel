@@ -25,6 +25,7 @@ from app.models.workflows import Workflow
 from app.services import offboarding
 from app.services.documents import DocumentService, document_service
 
+from tests.helpers import remove_seed_document
 from tests.helpers import db_add, db_delete, make_shared_matter, make_user, register_document
 from tests.test_router_users import BASE, users  # noqa: F401  (fixture)
 
@@ -158,7 +159,7 @@ def _seed_work(owner, colleague):
 
 
 def _cleanup(doc_id, rows, matter_id):
-    document_service.documents.pop(doc_id, None)
+    remove_seed_document(doc_id)
     db_delete(*rows)
     db_delete_matter(matter_id)
 
@@ -404,7 +405,7 @@ class TestDeleteDecision:
             ]
             assert deletes and deletes[-1]["details"]["mode"] == "purge"
         finally:
-            document_service.documents.pop(doc_id, None)
+            remove_seed_document(doc_id)
 
 
 def make_user_like(uid: str, email: str):

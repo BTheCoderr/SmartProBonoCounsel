@@ -112,8 +112,13 @@ def app():
 @pytest.fixture
 def client(app) -> Generator:
     """Create test client."""
+    from tests.helpers import cleanup_seed_documents
+
     with TestClient(app) as client:
-        yield client
+        try:
+            yield client
+        finally:
+            cleanup_seed_documents()
 
 
 def make_auth_headers(user) -> dict:

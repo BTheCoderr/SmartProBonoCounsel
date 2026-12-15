@@ -9,6 +9,7 @@ from app.services.audit import AuditEventType
 from app.services.documents import document_service
 from app.utils.http_headers import content_disposition
 
+from tests.helpers import remove_seed_document
 from tests.helpers import headers, make_user, register_document
 
 pytestmark = pytest.mark.usefixtures("no_rate_limit")
@@ -119,7 +120,7 @@ class TestDocumentDownload:
             ):
                 response = client.get(f"/api/v1/documents/{doc_id}/file", headers=headers(owner))
         finally:
-            document_service.documents.pop(doc_id, None)
+            remove_seed_document(doc_id)
 
         assert response.status_code == 200
         assert response.content == b"%PDF-1.4 fake"
@@ -218,7 +219,7 @@ class TestDocumentAuditTrail:
                     "/api/v1/documents/folders?path=/Clients/Smith/", headers=headers(owner)
                 )
         finally:
-            document_service.documents.pop(doc_id, None)
+            remove_seed_document(doc_id)
 
         assert moved.status_code == 200
         assert deleted.status_code == 200
@@ -253,4 +254,4 @@ class TestDocumentListTotal:
             assert last["total"] == 4
         finally:
             for doc_id in ids:
-                document_service.documents.pop(doc_id, None)
+                remove_seed_document(doc_id)

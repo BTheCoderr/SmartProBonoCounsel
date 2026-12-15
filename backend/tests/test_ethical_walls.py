@@ -15,6 +15,7 @@ from app.models.chat_sessions import ChatSessionDB
 from app.models.matters import Matter, MatterMember, MatterWall
 from app.services.documents import document_service
 
+from tests.helpers import remove_seed_document
 from tests.helpers import (
     db_add,
     db_delete,
@@ -146,7 +147,7 @@ class TestWalls:
             assert added and added[0]["details"]["reassigned_to_owner"]["documents"] == 1
             assert added[0]["details"]["reassigned_to_owner"]["chat_sessions"] == 1
         finally:
-            document_service.documents.pop(doc_id, None)
+            remove_seed_document(doc_id)
             db_delete(chat)
 
     def test_owner_cannot_re_add_a_walled_user_and_is_not_told_why(
@@ -209,7 +210,7 @@ class TestWalls:
                 == 404
             )
         finally:
-            document_service.documents.pop(doc_id, None)
+            remove_seed_document(doc_id)
 
     def test_the_owner_cannot_be_walled_and_personal_matters_cannot_have_walls(
         self, client, auth_headers

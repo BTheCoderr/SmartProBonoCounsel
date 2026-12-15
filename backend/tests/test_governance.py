@@ -18,6 +18,7 @@ from app.models.matters import Matter
 from app.services import governance
 from app.services.documents import DocumentOnHoldError, document_service
 
+from tests.helpers import remove_seed_document
 from tests.helpers import (
     db_add,
     db_delete,
@@ -135,7 +136,7 @@ class TestMatterHold:
             assert "legal hold" in resp.json()["detail"]
             assert doc_id in document_service.documents
         finally:
-            document_service.documents.pop(doc_id, None)
+            remove_seed_document(doc_id)
 
     def test_a_conversation_in_a_held_matter_cannot_be_deleted(self, client):
         owner = make_user("hold-owner")
@@ -173,7 +174,7 @@ class TestMatterHold:
             assert users.get(uid) is not None
             assert doc_id in document_service.documents
         finally:
-            document_service.documents.pop(doc_id, None)
+            remove_seed_document(doc_id)
 
     async def test_a_held_old_copy_survives_replacement_by_re_upload(self):
         from tests.test_document_replace_and_reindex import _doc, _service
@@ -199,23 +200,22 @@ class TestDocumentHold:
         owner = make_user("dochold")
         doc_id = register_document(owner)
         try:
-            with patch.object(document_service, "_save_index"):
-                resp = client.post(
-                    f"/api/v1/documents/{doc_id}/hold",
-                    json={"on": True, "reason": "Subpoena"},
-                    headers=headers(owner),
-                )
-                assert resp.status_code == 200, resp.text
-                assert resp.json()["metadata"]["legal_hold"]["reason"] == "Subpoena"
-                assert document_service.is_held(document_service.documents[doc_id])
-                with patch("app.services.documents.rag_service", _rag()):
-                    resp = client.delete(f"/api/v1/documents/{doc_id}", headers=headers(owner))
-                assert resp.status_code == 409
-                assert doc_id in document_service.documents
-                resp = client.post(
-                    f"/api/v1/documents/{doc_id}/hold", json={"on": False}, headers=headers(owner)
-                )
-                assert "legal_hold" not in resp.json()["metadata"]
+            resp = client.post(
+                f"/api/v1/documents/{doc_id}/hold",
+                json={"on": True, "reason": "Subpoena"},
+                headers=headers(owner),
+            )
+            assert resp.status_code == 200, resp.text
+            assert resp.json()["metadata"]["legal_hold"]["reason"] == "Subpoena"
+            assert document_service.is_held(document_service.documents[doc_id])
+            with patch("app.services.documents.rag_service", _rag()):
+                resp = client.delete(f"/api/v1/documents/{doc_id}", headers=headers(owner))
+            assert resp.status_code == 409
+            assert doc_id in document_service.documents
+            resp = client.post(
+                f"/api/v1/documents/{doc_id}/hold", json={"on": False}, headers=headers(owner)
+            )
+            assert "legal_hold" not in resp.json()["metadata"]
             actions = [
                 (e.get("details") or {}).get("action")
                 for e in audit_events
@@ -223,7 +223,7 @@ class TestDocumentHold:
             ]
             assert actions == ["legal_hold_set", "legal_hold_lifted"]
         finally:
-            document_service.documents.pop(doc_id, None)
+            remove_seed_document(doc_id)
 
     def test_a_stranger_cannot_hold_someone_elses_document(self, client):
         owner = make_user("dochold")
@@ -236,7 +236,7 @@ class TestDocumentHold:
             )
             assert resp.status_code == 404
         finally:
-            document_service.documents.pop(doc_id, None)
+            remove_seed_document(doc_id)
 
     async def test_clear_all_and_purge_keep_held_documents(self):
         from tests.test_document_replace_and_reindex import _doc, _service
@@ -314,8 +314,8 @@ class TestRetention:
             )
             assert resp.json()["retention_days"] is None
         finally:
-            document_service.documents.pop(old_doc, None)
-            document_service.documents.pop(new_doc, None)
+            remove_seed_document(old_doc)
+            remove_seed_document(new_doc)
             db_delete(old_chat)
 
     def test_retention_bounds(self, client):
@@ -375,6 +375,6 @@ class TestRetention:
             assert {e["resource_id"] for e in expired} == {old_doc, old_chat.id}
             assert all(e["user_id"] == "system" for e in expired)
         finally:
-            document_service.documents.pop(old_doc, None)
-            document_service.documents.pop(kept_doc, None)
+            remove_seed_document(old_doc)
+            remove_seed_document(kept_doc)
             db_delete(old_chat)

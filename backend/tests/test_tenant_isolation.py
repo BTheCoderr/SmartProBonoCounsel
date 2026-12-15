@@ -21,6 +21,7 @@ from app.services.job_queue import job_manager
 from fastapi.testclient import TestClient
 
 from tests.conftest import make_auth_headers
+from tests.helpers import remove_seed_document
 from tests.helpers import db_add, db_count, headers, insert_db_user, make_user, register_document
 
 
@@ -55,7 +56,7 @@ class TestDocumentIsolation:
         """A real registered document owned by User A."""
         doc_id = register_document(USER_A, filename="privileged-memo.pdf")
         yield doc_id
-        document_service.documents.pop(doc_id, None)
+        remove_seed_document(doc_id)
 
     def test_owner_can_see_own_document(self, client: TestClient, doc_a):
         listed = client.get("/api/v1/documents", headers=HEADERS_A)

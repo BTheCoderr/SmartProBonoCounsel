@@ -109,7 +109,7 @@ async def test_ingestion_limits_count_original_bytes_and_imports(monkeypatch):
 
     service._hosted_upload_lock = asyncio.Lock()
     monkeypatch.setattr(
-        service, "_get_user_documents", lambda _uid: {"a": SimpleNamespace(size=15)}
+        service, "_read_visible_documents", AsyncMock(return_value=[SimpleNamespace(size=15)])
     )
     underlying = AsyncMock(return_value=object())
     monkeypatch.setattr(service, "_upload_and_index", underlying)

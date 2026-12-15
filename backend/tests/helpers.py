@@ -124,13 +124,12 @@ def make_shared_matter(owner: User, *members: User) -> str:
 
 
 def register_document(owner: User, *, filename: str = "contract.pdf", matter_id: str | None = None):
-    """Register a document in the in-memory registry (no file, no vectors)."""
+    """Register a document in the active registry (no file, no vectors)."""
     from app.models.enums import DocumentStatus
     from app.models.schemas import ConnectorType, Document
-    from app.services.documents import document_service
 
     doc_id = f"doc-{uuid.uuid4().hex[:12]}"
-    document_service.documents[doc_id] = Document(
+    doc = Document(
         id=doc_id,
         user_id=owner.id,
         matter_id=matter_id,
@@ -141,4 +140,45 @@ def register_document(owner: User, *, filename: str = "contract.pdf", matter_id:
         status=DocumentStatus.INDEXED,
         created_at=datetime.now(UTC),
     )
+    seed_document(doc)
     return doc_id
+
+
+_seeded_document_ids: set[str] = set()
+
+
+def seed_document(doc) -> None:
+    """Commit fixture metadata to the same store that HTTP reads use."""
+    from app.services.documents import document_service
+    from app.services.registry_store import DatabaseRegistryStore
+
+    store = document_service._store
+    if isinstance(store, DatabaseRegistryStore):
+        store.write_owned_document(doc, expected=None)
+        document_service._last_version_check = 0.0
+    else:
+        document_service.documents[doc.id] = doc
+    _seeded_document_ids.add(doc.id)
+
+
+def remove_seed_document(doc_id: str) -> None:
+    """Remove only this test's record, without flushing unrelated cache edits."""
+    from app.services.documents import document_service
+    from app.services.registry_store import DatabaseRegistryStore, document_json
+
+    store = document_service._store
+    if isinstance(store, DatabaseRegistryStore):
+        doc = store.load_documents().get(doc_id)
+        if doc is not None:
+            store.discard_owned_document(doc, expected=document_json(doc))
+        document_service._documents.pop(doc_id, None)
+        document_service._snapshot.pop(doc_id, None)
+        document_service._last_version_check = 0.0
+    else:
+        document_service.documents.pop(doc_id, None)
+    _seeded_document_ids.discard(doc_id)
+
+
+def cleanup_seed_documents() -> None:
+    for doc_id in list(_seeded_document_ids):
+        remove_seed_document(doc_id)

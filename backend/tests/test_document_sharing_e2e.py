@@ -22,6 +22,7 @@ from app.models.enums import DocumentStatus, UserRole
 from app.models.schemas import ConnectorType, Document
 from app.services.auth import User
 from app.services.documents import document_service
+from tests.helpers import remove_seed_document, seed_document
 
 
 def _make_shared_matter(owner_id: str, member_id: str) -> str:
@@ -92,7 +93,7 @@ def test_shared_matter_document_visible_to_member_not_stranger(client):
     matter_id = _make_shared_matter(owner.id, member.id)
 
     doc_id = f"shared-{uuid.uuid4().hex[:8]}"
-    document_service.documents[doc_id] = Document(
+    seed_document(Document(
         id=doc_id,
         user_id=owner.id,
         matter_id=matter_id,
@@ -102,7 +103,7 @@ def test_shared_matter_document_visible_to_member_not_stranger(client):
         source=ConnectorType.LOCAL,
         status=DocumentStatus.INDEXED,
         created_at=datetime.now(UTC),
-    )
+    ))
 
     try:
         # Owner sees it.
@@ -124,7 +125,7 @@ def test_shared_matter_document_visible_to_member_not_stranger(client):
             client.get(f"/api/v1/documents/{doc_id}", headers=_headers(stranger)).status_code == 404
         )
     finally:
-        document_service.documents.pop(doc_id, None)
+        remove_seed_document(doc_id)
 
 
 def test_shared_matter_chat_session_visible_to_member_not_stranger(client):
@@ -196,7 +197,7 @@ def test_matter_member_can_read_but_not_delete_owners_document_or_chat(client):
 
     # The MEMBER files a document and a chat under the matter.
     doc_id = f"shared-{uuid.uuid4().hex[:8]}"
-    document_service.documents[doc_id] = Document(
+    seed_document(Document(
         id=doc_id,
         user_id=member.id,
         matter_id=matter_id,
@@ -206,11 +207,11 @@ def test_matter_member_can_read_but_not_delete_owners_document_or_chat(client):
         source=ConnectorType.LOCAL,
         status=DocumentStatus.INDEXED,
         created_at=datetime.now(UTC),
-    )
+    ))
     owner_doc_id = f"shared-{uuid.uuid4().hex[:8]}"
-    document_service.documents[owner_doc_id] = document_service.documents[doc_id].model_copy(
+    seed_document(document_service.documents[doc_id].model_copy(
         update={"id": owner_doc_id, "user_id": owner.id, "filename": "owner_brief.pdf"}
-    )
+    ))
     owner_chat = client.post(
         "/api/v1/chat/sessions",
         headers=_headers(owner),
@@ -252,5 +253,5 @@ def test_matter_member_can_read_but_not_delete_owners_document_or_chat(client):
         assert resp.status_code == 200
         assert doc_id not in document_service.documents
     finally:
-        document_service.documents.pop(doc_id, None)
-        document_service.documents.pop(owner_doc_id, None)
+        remove_seed_document(doc_id)
+        remove_seed_document(owner_doc_id)

@@ -695,7 +695,7 @@ class TestRegistrationGates:
         from app.routers.auth import user_from_row
         from app.services.documents import document_service
 
-        from tests.helpers import register_document
+        from tests.helpers import register_document, remove_seed_document
 
         users.create(roles=["admin"])
         opened = settings.model_copy(update={"debug": False, "allow_registration": True})
@@ -739,7 +739,7 @@ class TestRegistrationGates:
                 f"/api/v1/documents/{doc_id}", headers=owner_headers
             ).status_code == 200
         finally:
-            document_service.documents.pop(doc_id, None)
+            remove_seed_document(doc_id)
 
     def test_signup_cookie_applies_across_independent_accounts(self, client, users):
         users.create(roles=["admin"])
