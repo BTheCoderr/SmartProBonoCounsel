@@ -510,21 +510,30 @@ async def lifespan(app: FastAPI):
     except Exception as e:  # a missing column on a half-migrated DB must not block startup
         logger.error(f"Could not load legal holds: {e}")
 
+    # Start reconciliation only after schema initialization, registry migration,
+    # and startup security checks. Its synchronous registry writes must not
+    # contend with startup database transactions.
+    # SQLite registry writes are synchronous and can block the event loop
+    # while an async request holds a write transaction. Finish startup repair
+    # before admitting requests on SQLite; PostgreSQL keeps background repair.
+    if IS_SQLITE:
+        await _reconcile_index()
+        app.state.index_reconcile_task = None
+    else:
+        app.state.index_reconcile_task = asyncio.create_task(_reconcile_index())
+
     # Start the daily audit-log retention task (compress/delete old JSONL files)
     # and the daily matter-retention task.
     retention_task = asyncio.create_task(_audit_retention_loop())
     matter_retention_task = asyncio.create_task(_retention_loop())
-
-    # Start reconciliation only after schema initialization, registry migration,
-    # and startup security checks. Its synchronous registry writes must not
-    # contend with startup database transactions.
-    app.state.index_reconcile_task = asyncio.create_task(_reconcile_index())
 
     yield
 
     # Shutdown
     logger.info("Shutting down...")
     for task in (app.state.index_reconcile_task, retention_task, matter_retention_task):
+        if task is None:
+            continue
         task.cancel()
         with suppress(asyncio.CancelledError):
             await task
