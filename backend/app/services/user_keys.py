@@ -179,12 +179,16 @@ class UserAPIKeys:
 
     def get_anthropic_client(self) -> Anthropic | None:
         """Create sync Anthropic client with user key (timeout + bounded retries)."""
+        if settings.hosted_zero_ai_spend:
+            return None
         if self.anthropic:
             return Anthropic(api_key=self.anthropic, timeout=settings.api_timeout, max_retries=2)
         return None
 
     def get_async_anthropic_client(self) -> AsyncAnthropic | None:
         """Create async Anthropic client with user key (for RAG pipeline)."""
+        if settings.hosted_zero_ai_spend:
+            return None
         if self.anthropic:
             return AsyncAnthropic(
                 api_key=self.anthropic, timeout=settings.api_timeout, max_retries=2
@@ -203,7 +207,7 @@ class UserAPIKeys:
         request uses its own API key with no global-state leakage between
         concurrent users.
         """
-        if not self.google:
+        if settings.hosted_zero_ai_spend or not self.google:
             return None
         model_name = model_name or settings.gemini_model
 
@@ -234,6 +238,9 @@ class _GenAIModelAdapter:
         self._model_name = model_name
 
     def generate_content(self, prompt: str | list, **kwargs):
+        from app.services.provider_policy import enforce_provider_allowed
+
+        enforce_provider_allowed("google", "AI request")
         contents = prompt if isinstance(prompt, str) else str(prompt)
         return self._client.models.generate_content(model=self._model_name, contents=contents)
 
@@ -268,6 +275,9 @@ class _IsolatedGeminiModel:
         """Synchronous content generation via REST (no global state)."""
         import httpx
 
+        from app.services.provider_policy import enforce_provider_allowed
+
+        enforce_provider_allowed("google", "AI request")
         contents = [{"parts": [{"text": prompt if isinstance(prompt, str) else str(prompt)}]}]
         url = f"{self._BASE}/{self._model_name}:generateContent"
         resp = httpx.post(

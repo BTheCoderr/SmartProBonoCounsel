@@ -114,6 +114,13 @@ class Settings(BaseSettings):
     hosted_account_daily_request_limit: int = Field(default=0, ge=0)
     hosted_global_daily_request_limit: int = Field(default=0, ge=0)
     hosted_daily_signup_limit: int = Field(default=0, ge=0)
+    # Opt-in hosted verification; private Community Edition is unchanged.
+    hosted_verified_registration: bool = False
+    # Initial hosted beta: no model-provider calls, including BYOK and local gateways.
+    hosted_zero_ai_spend: bool = False
+    hosted_email_daily_per_address: int = Field(default=3, ge=1)
+    hosted_email_daily_per_ip: int = Field(default=10, ge=1)
+    hosted_email_daily_global: int = Field(default=50, ge=1)
     hosted_browser_daily_signup_limit: int = Field(default=0, ge=0)
     hosted_daily_research_limit: int = Field(default=0, ge=0)
     hosted_daily_upload_limit: int = Field(default=0, ge=0)
@@ -332,6 +339,24 @@ class Settings(BaseSettings):
                 "SECURITY ERROR: AUDIT_HMAC_KEY must be at least 32 characters. "
                 "Generate one with: openssl rand -hex 32"
             )
+
+        if self.hosted_zero_ai_spend:
+            forbidden = (
+                "openai_api_key",
+                "anthropic_api_key",
+                "google_api_key",
+                "voyage_api_key",
+                "cohere_api_key",
+                "pinecone_api_key",
+                "openai_base_url",
+                "embedding_base_url",
+            )
+            configured = [name.upper() for name in forbidden if getattr(self, name)]
+            if configured:
+                raise ValueError(
+                    "HOSTED_ZERO_AI_SPEND requires these settings to be empty: "
+                    + ", ".join(configured)
+                )
 
         if self.email_backend == "smtp":
             if not self.smtp_host.strip():

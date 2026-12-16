@@ -64,11 +64,18 @@ def openai_client_provider(client) -> str:
     return provider_for_base_url(getattr(client, "base_url", None))
 
 
+def enforce_ai_enabled() -> None:
+    """Refuse provider traffic in the initial zero-spend hosted configuration."""
+    if settings.hosted_zero_ai_spend:
+        raise ProviderNotAllowedError("AI provider calls are disabled in this hosted beta.")
+
+
 def enforce_provider_allowed(provider: str, purpose: str = "AI call") -> None:
     """Raise ProviderNotAllowedError unless ``provider`` is approved.
 
     A no-op while enforcement is disabled (the default).
     """
+    enforce_ai_enabled()
     if not settings.hipaa_enforcement_enabled:
         return
     approved = {p.strip().lower() for p in settings.approved_ai_providers if p and p.strip()}

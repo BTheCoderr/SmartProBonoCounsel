@@ -113,6 +113,7 @@ services:
       - DEBUG=false
       - ENVIRONMENT=production
       - ALLOW_REGISTRATION=false
+      - HOSTED_ZERO_AI_SPEND=true
       - REGISTRATION_BOOTSTRAP_TOKEN=${REGISTRATION_BOOTSTRAP_TOKEN:?Set REGISTRATION_BOOTSTRAP_TOKEN for the first admin only}
       - DB_SSL=${DB_SSL:-internal}
       - VECTOR_DB=sqlite
@@ -129,6 +130,7 @@ services:
       - GOOGLE_API_KEY=
       - VOYAGE_API_KEY=
       - COHERE_API_KEY=
+      - PINECONE_API_KEY=
       - SENDGRID_API_KEY=
       - DISK_ENCRYPTION_ACKNOWLEDGED=${DISK_ENCRYPTION_ACKNOWLEDGED:?enable full-disk encryption on the data volume, then set to true}
       - TRUSTED_PROXIES=${TRUSTED_PROXIES:-172.28.0.0/24}
