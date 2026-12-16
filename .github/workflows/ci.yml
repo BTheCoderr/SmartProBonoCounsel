@@ -6,7 +6,7 @@ on:
   pull_request:
     branches: [main, integration/groq-courtlistener]
   push:
-    branches: [fix/local-vector-storage]
+    branches: [fix/local-vector-storage, feature/research-authority-integrity]
   workflow_dispatch:
 
 # Review-only CI: no registry login, image push, release creation or deployment.

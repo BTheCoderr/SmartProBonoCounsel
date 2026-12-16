@@ -447,3 +447,30 @@ class TestMergeKeepsTheReadCopy:
             assert [o.id for o in merged] == [7, 8]
             assert merged[0].treatment == CitationTreatment.NEGATIVE
             assert merged[0].context_found is True
+
+
+class TestReporterIdentity:
+    @pytest.mark.parametrize(
+        ("query", "reporter"),
+        [
+            ("Roe v. Wade, 410 U. S. 113 (1973)", "410 U.S. 113"),
+            ("123 F. Supp. 2d 456", "123 F.Supp.2d 456"),
+            ("123 F.3d 456", "123 F.3d 456"),
+            ("123 S. Ct. 456", "123 S.Ct. 456"),
+        ],
+    )
+    def test_reporter_spacing(self, query, reporter):
+        svc = CourtListenerService()
+        assert svc._looks_like_citation(query)
+        assert svc._result_matches(query, {"citation": [reporter]})
+
+    def test_later_history_does_not_replace_primary_identity(self):
+        svc = CourtListenerService()
+        query = "Example v. State, 123 F.3d 456, affirmed, 410 U.S. 113"
+        assert not svc._result_matches(query, {"citation": ["410 U.S. 113"]})
+        assert svc._result_matches(query, {"citation": ["123 F.3d 456"]})
+
+    @pytest.mark.parametrize("wrong", ["410 U.S. 114", "411 U.S. 113", "410 F.3d 113"])
+    def test_nearby_reporter_is_not_identity(self, wrong):
+        svc = CourtListenerService()
+        assert not svc._result_matches("410 U. S. 113", {"citation": [wrong]})

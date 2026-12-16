@@ -75,3 +75,32 @@ def citation_relationships(target_cluster_id, flagged_passages):
             }
         )
     return edges
+
+
+def classify_federal_authority(
+    source_court: str,
+    target_court: str,
+    *,
+    issue: str = "unknown",
+    opinion_type: str = "unknown",
+    precedential: bool | None = None,
+) -> dict[str, str | bool]:
+    """Assess hierarchy, not whether a particular holding controls."""
+    classification = "unclassified"
+    reason = "Federal issue and precedential majority must be established"
+    ordinary_circuits = {f"ca{i}" for i in range(1, 12)} | {"cadc"}
+    districts = {"rid": "ca1", "mad": "ca1"}
+    known = ordinary_circuits | districts.keys() | {"scotus"}
+    if issue == "federal" and opinion_type == "majority" and precedential is True:
+        reason = "Court relationship not mapped"
+        if source_court in known and target_court in known:
+            if source_court == "scotus" or (
+                source_court in ordinary_circuits
+                and (source_court == target_court or districts.get(target_court) == source_court)
+            ):
+                classification = "potentially_binding"
+                reason = "Same or superior federal appellate hierarchy"
+            else:
+                classification = "persuasive"
+                reason = "Outside controlling appellate hierarchy"
+    return {"classification": classification, "reason": reason, "treatment_verified": False}
