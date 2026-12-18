@@ -2,7 +2,7 @@
 
 # Contributing to SmartProBono Counsel
 
-Thank you for your interest in contributing. This guide covers the development setup and workflow.
+Thank you for your interest in contributing. This guide covers the development setup and workflow. Until the first release is approved, fork and branch from `fix/local-vector-storage` and target that branch in pull requests. Never use real client data in tests or issues.
 
 ## Development Setup
 
@@ -43,8 +43,8 @@ cd backend
 python -m pytest                    # full suite
 python -m pytest tests/test_x.py    # one file
 
-# What CI runs: the same suite with branch coverage and a 50% floor
-python -m pytest tests/ --cov=app --cov-branch --cov-report=term-missing --cov-fail-under=50
+# What CI runs: the same suite with branch coverage and a 74% floor
+python -m pytest tests/ --cov=app --cov-branch --cov-report=term-missing --cov-fail-under=74
 ```
 
 The suite writes to a throwaway data directory, uses dummy provider keys and

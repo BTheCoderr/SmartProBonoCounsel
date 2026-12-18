@@ -26,6 +26,7 @@ from datetime import UTC, datetime
 from enum import Enum
 
 from app.config import settings
+from app.exceptions import RateLimitedError
 from app.redis_utils import RedisError, get_redis
 
 logger = logging.getLogger(__name__)
@@ -107,6 +108,7 @@ class JobManager:
     def __init__(self) -> None:
         # Active asyncio.Task objects keyed by job_id (for cancellation)
         self._tasks: dict[str, asyncio.Task] = {}
+        self._active_job_users: dict[str, str] = {}
         # In-memory fallback when Redis is unavailable. Bounded: entries expire
         # on the same TTLs Redis would apply (see _evict_memory).
         self._memory: dict[str, dict] = {}
@@ -133,6 +135,10 @@ class JobManager:
 
         Returns the ``job_id``.
         """
+        limit = settings.hosted_account_active_jobs
+        if limit and sum(uid == user_id for uid in self._active_job_users.values()) >= limit:
+            raise RateLimitedError("You already have the maximum number of active jobs.")
+
         job_id = str(uuid.uuid4())
         policy = retry_policy or RETRY_POLICIES.get("ai_analysis", RetryPolicy())
         if _is_connector_sync(endpoint):
@@ -160,7 +166,13 @@ class JobManager:
 
         task = asyncio.create_task(self._execute_job(job_id, coro_factory, policy))
         self._tasks[job_id] = task
-        task.add_done_callback(lambda _t: self._tasks.pop(job_id, None))
+        self._active_job_users[job_id] = user_id
+
+        def release_slot(_task):
+            self._tasks.pop(job_id, None)
+            self._active_job_users.pop(job_id, None)
+
+        task.add_done_callback(release_slot)
 
         logger.info("Job %s submitted for %s (user=%s)", job_id, endpoint, user_id)
         return job_id

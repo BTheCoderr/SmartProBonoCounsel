@@ -7,6 +7,13 @@ import type { ResearchState } from '../hooks/useResearchState';
 import { useAuthStore } from '../stores/authStore';
 import ResearchView from './ResearchView';
 
+// The view tests exercise composition, not the workspace's network lifecycle.
+// Keep the real workspace tests separate and avoid requests after teardown.
+vi.mock('../components', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../components')>();
+  return { ...actual, MatterFileWorkspace: () => null };
+});
+
 function researchState(overrides: Record<string, unknown> = {}): ResearchState {
   return {
     messages: [],

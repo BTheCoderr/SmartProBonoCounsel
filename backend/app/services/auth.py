@@ -1,3 +1,5 @@
+# Modified from CaseCite by SmartProBono Counsel.
+# Upstream copyright 2026 Thomas Unise. See LICENSE and NOTICE.md.
 """
 Authentication Service
 
@@ -8,8 +10,10 @@ Supports:
 - Password reset tokens
 """
 
+import asyncio
 import json
 import logging
+import threading
 import time
 from datetime import UTC, datetime, timedelta
 from enum import Enum
@@ -23,7 +27,7 @@ from jwt.exceptions import PyJWTError as JWTError
 from pydantic import BaseModel, Field
 
 from app.config import settings
-from app.redis_utils import RedisError, get_redis
+from app.redis_utils import RedisError, get_redis, require_redis
 from app.services.audit import AuditEventType, audit_service
 
 logger = logging.getLogger(__name__)
@@ -336,13 +340,18 @@ class AuthService:
         if expiry is not None and expiry > time.time():
             return True
 
-        redis_client = get_redis()
+        redis_client = get_redis() if settings.debug else require_redis()
         if redis_client:
             try:
                 return bool(redis_client.exists(f"revoked_token:{jti}"))
-            except (RedisError, ConnectionError, OSError):
+            except (RedisError, ConnectionError, TimeoutError, OSError):
                 # The local store was already consulted above.
-                return False
+                if not settings.debug:
+                    raise HTTPException(
+                        status_code=503, detail="Session verification unavailable"
+                    ) from None
+        if not settings.debug:
+            raise HTTPException(status_code=503, detail="Session verification unavailable")
         return False
 
     def revoke_token(self, jti: str):
@@ -386,7 +395,7 @@ class AuthService:
         if expiry is not None and expiry > now:
             return _classify(self._rotated_tokens.get(jti))
 
-        redis_client = get_redis()
+        redis_client = get_redis() if settings.debug else require_redis()
         if redis_client:
             key = f"revoked_token:{jti}"
             try:
@@ -400,7 +409,14 @@ class AuthService:
                             rotated_at = None
                     return _classify(rotated_at)
             except (RedisError, ConnectionError, TimeoutError, OSError, RuntimeError) as e:
-                logger.warning(f"Redis refresh-claim failed: {e}, using local revocation store")
+                logger.warning("Redis refresh-claim failed: %s", type(e).__name__)
+                if not settings.debug:
+                    raise HTTPException(
+                        status_code=503, detail="Session verification unavailable"
+                    ) from e
+
+        elif not settings.debug:
+            raise HTTPException(status_code=503, detail="Session verification unavailable")
 
         self._revoked_tokens[jti] = now + _REVOCATION_TTL_SECONDS
         self._rotated_tokens[jti] = now
@@ -439,12 +455,17 @@ class AuthService:
         expiry = self._revoked_users.get(user_id)
         if expiry is not None and expiry > time.time():
             return True
-        redis_client = get_redis()
+        redis_client = get_redis() if settings.debug else require_redis()
         if redis_client:
             try:
                 return bool(redis_client.exists(f"revoked_user:{user_id}"))
-            except (RedisError, ConnectionError, OSError):
-                return False
+            except (RedisError, ConnectionError, TimeoutError, OSError):
+                if not settings.debug:
+                    raise HTTPException(
+                        status_code=503, detail="Session verification unavailable"
+                    ) from None
+        if not settings.debug:
+            raise HTTPException(status_code=503, detail="Session verification unavailable")
         return False
 
     def revoke_user_sessions(self, user_id: str) -> int:
@@ -642,13 +663,16 @@ def _api_relative_path(request: Request) -> str:
     return path[len(prefix) :] if path.startswith(prefix) else path
 
 
-def mfa_enrollment_required(mfa_enabled: bool, has_password: bool) -> bool:
-    """Whether REQUIRE_MFA obliges this account to enrol before using the API.
+def mfa_enrollment_required(
+    mfa_enabled: bool, has_password: bool, *, is_admin: bool = False
+) -> bool:
+    """Whether the instance's MFA policy obliges this account to enrol.
 
-    SSO-only accounts (no local password) are exempt: their second factor is
-    the identity provider's policy.
+    REQUIRE_MFA applies to every password account; REQUIRE_ADMIN_MFA applies
+    to the admin role only. SSO-only accounts rely on their identity provider.
     """
-    return bool(settings.require_mfa and has_password and not mfa_enabled)
+    required = settings.require_mfa or (settings.require_admin_mfa and is_admin)
+    return bool(required and has_password and not mfa_enabled)
 
 
 async def get_current_user(
@@ -725,7 +749,11 @@ async def get_current_user(
         if token_data.token_version != int(token_version or 0):
             raise HTTPException(status_code=401, detail="Session expired, please sign in again")
         must_change_password = bool(must_change)
-        needs_mfa_enrollment = mfa_enrollment_required(bool(mfa_enabled), pw_hash is not None)
+        needs_mfa_enrollment = mfa_enrollment_required(
+            bool(mfa_enabled),
+            pw_hash is not None,
+            is_admin=UserRole.ADMIN.value in token_data.roles,
+        )
 
     # Enforce session validation.
     # IMPORTANT: resolve the client IP the same way create_session does
@@ -759,6 +787,49 @@ async def get_current_user(
             "Multi-factor authentication is required. Set up an authenticator app to continue.",
         )
 
+    # Keep recovery, deletions and job polling available after admission caps
+    # are reached. Count other authenticated workspace requests once per
+    # request, regardless of browser, IP or API key.
+    if (
+        not (relative_path == "/auth" or relative_path.startswith("/auth/"))
+        and not (relative_path == "/jobs" or relative_path.startswith("/jobs/"))
+        and request.method != "DELETE"
+        and not (request.method == "GET" and relative_path == "/usage/allowances")
+    ):
+        account_limit = settings.hosted_account_daily_request_limit
+        global_limit = settings.hosted_global_daily_request_limit
+        if (account_limit or global_limit) and not getattr(
+            request.state, "hosted_quota_checked", False
+        ):
+            from app.services.hosted_quota import consume_daily_quota
+
+            await asyncio.to_thread(
+                consume_daily_quota,
+                "workspace",
+                token_data.user_id,
+                account_limit,
+                global_limit,
+            )
+            request.state.hosted_quota_checked = True
+
+    if (
+        settings.hosted_daily_research_limit
+        and request.method == "POST"
+        and relative_path.rstrip("/")
+        in {"/chat", "/deep-research/plan", "/deep-research/run", "/strategy/brief"}
+        and not getattr(request.state, "hosted_research_checked", False)
+    ):
+        from app.services.hosted_quota import consume_daily_quota
+
+        await asyncio.to_thread(
+            consume_daily_quota,
+            "research",
+            token_data.user_id,
+            settings.hosted_daily_research_limit,
+            0,
+        )
+        request.state.hosted_research_checked = True
+
     return token_data
 
 
@@ -771,97 +842,102 @@ def require_roles(*roles: UserRole):
 
 
 class PasswordResetService:
-    """Handles password reset tokens and validation."""
+    """Hashed, short-lived reset tokens. Production never falls back to memory."""
+
+    _MAX_DEV_TOKENS = 1000
+    _REDIS_ERRORS = (RedisError, ConnectionError, TimeoutError, OSError, RuntimeError)
 
     def __init__(self):
-        self._reset_tokens = {}  # In-memory fallback
+        self._reset_tokens = {}
+        self._reset_lock = threading.Lock()
 
     @staticmethod
     def _hash_token(token: str) -> str:
-        """Hash a reset token before using as a storage key.
-
-        The raw token is only sent via email; storage only holds the hash.
-        """
+        """The raw token is only sent via email; storage holds the hash."""
         import hashlib
 
         return hashlib.sha256(token.encode()).hexdigest()
 
+    @staticmethod
+    def _unavailable():
+        return HTTPException(status_code=503, detail="Password recovery temporarily unavailable")
+
     def generate_reset_token(self, email: str) -> str:
-        """Generate a password reset token for an email."""
         import secrets
-        from datetime import timedelta
 
         token = secrets.token_urlsafe(32)
         token_hash = self._hash_token(token)
-        expires_at = datetime.now(UTC) + timedelta(hours=1)
-
+        now = datetime.now(UTC)
         data = {
             "email": email.lower(),
-            "expires_at": expires_at.isoformat(),
+            "expires_at": (now + timedelta(hours=1)).isoformat(),
         }
-
-        redis_client = get_redis()
-        if redis_client:
+        redis_client = get_redis() if settings.debug else require_redis()
+        if redis_client is not None:
             try:
-                import json
-
-                redis_client.setex(
-                    f"password_reset:{token_hash}",
-                    3600,  # 1 hour TTL
-                    json.dumps(data),
-                )
+                redis_client.setex(f"password_reset:{token_hash}", 3600, json.dumps(data))
                 return token
-            except (ConnectionError, TimeoutError, OSError, RuntimeError) as e:
-                logger.warning(f"Redis store failed: {e}")
-
-        # In-memory fallback
-        self._reset_tokens[token_hash] = data
+            except self._REDIS_ERRORS:
+                if not settings.debug:
+                    raise self._unavailable() from None
+        if not settings.debug:
+            raise self._unavailable()
+        with self._reset_lock:
+            expired = [
+                key
+                for key, value in self._reset_tokens.items()
+                if datetime.fromisoformat(value["expires_at"]) <= now
+            ]
+            for key in expired:
+                del self._reset_tokens[key]
+            while len(self._reset_tokens) >= self._MAX_DEV_TOKENS:
+                del self._reset_tokens[next(iter(self._reset_tokens))]
+            self._reset_tokens[token_hash] = data
         return token
 
-    def verify_reset_token(self, token: str) -> str | None:
-        """Verify a reset token and return the email if valid."""
-        import json
-
+    def _read(self, token: str, *, consume: bool) -> str | None:
         token_hash = self._hash_token(token)
-
-        redis_client = get_redis()
-        if redis_client:
+        key = f"password_reset:{token_hash}"
+        redis_client = get_redis() if settings.debug else require_redis()
+        if redis_client is not None:
             try:
-                data_str = redis_client.get(f"password_reset:{token_hash}")
-                if data_str:
-                    data = json.loads(data_str)
-                    expires_at = datetime.fromisoformat(data["expires_at"])
-                    if expires_at > datetime.now(UTC):
+                raw = redis_client.getdel(key) if consume else redis_client.get(key)
+                if raw:
+                    data = json.loads(raw)
+                    if datetime.fromisoformat(data["expires_at"]) > datetime.now(UTC):
                         return data["email"]
-                    # Token expired, delete it
-                    redis_client.delete(f"password_reset:{token_hash}")
-                return None
-            except (ConnectionError, TimeoutError, OSError, RuntimeError) as e:
-                logger.warning(f"Redis verify failed: {e}")
-
-        # In-memory fallback
-        data = self._reset_tokens.get(token_hash)
-        if data:
-            expires_at = datetime.fromisoformat(data["expires_at"])
-            if expires_at > datetime.now(UTC):
+                    return None
+                if not settings.debug:
+                    return None
+            except self._REDIS_ERRORS:
+                if not settings.debug:
+                    raise self._unavailable() from None
+        if not settings.debug:
+            if redis_client is None:
+                raise self._unavailable()
+            return None
+        with self._reset_lock:
+            data = (
+                self._reset_tokens.pop(token_hash, None)
+                if consume
+                else self._reset_tokens.get(token_hash)
+            )
+            if data and datetime.fromisoformat(data["expires_at"]) > datetime.now(UTC):
                 return data["email"]
-            # Token expired, delete it
-            del self._reset_tokens[token_hash]
-        return None
+            self._reset_tokens.pop(token_hash, None)
+            return None
+
+    def verify_reset_token(self, token: str) -> str | None:
+        """Read without spending the token (for the reset form)."""
+        return self._read(token, consume=False)
+
+    def consume_reset_token(self, token: str) -> str | None:
+        """Atomically spend a token before changing a password."""
+        return self._read(token, consume=True)
 
     def invalidate_token(self, token: str):
-        """Invalidate a used reset token."""
-        token_hash = self._hash_token(token)
-
-        redis_client = get_redis()
-        if redis_client:
-            try:
-                redis_client.delete(f"password_reset:{token_hash}")
-            except (RedisError, ConnectionError, OSError):
-                pass
-
-        if token_hash in self._reset_tokens:
-            del self._reset_tokens[token_hash]
+        """Invalidate a reset token; never silently ignore a production outage."""
+        self.consume_reset_token(token)
 
 
 password_reset_service = PasswordResetService()

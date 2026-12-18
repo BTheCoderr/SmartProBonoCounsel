@@ -10,6 +10,12 @@
         max_size 100MiB
     }
 
+    # Production API documentation must not fall through to the SPA.
+    @disabled_api_docs path /docs /docs/* /redoc /redoc/* /openapi.json
+    handle @disabled_api_docs {
+        respond 404
+    }
+
     # API proxy to backend
     handle /api/* {
         reverse_proxy backend:8000

@@ -513,6 +513,8 @@ class TestMultiWorkerGuard:
         guarded = MagicMock(wraps=settings)
         guarded.vector_db = "pinecone"
         guarded.redis_url = "redis://redis:6379/0"
+        guarded.hosted_account_storage_bytes = 0
+        guarded.hosted_account_active_jobs = 0
         with (
             patch("app.main.settings", guarded),
             patch("app.database.IS_POSTGRES", True),
@@ -625,6 +627,29 @@ class TestRateLimitBuckets:
 
         return RateLimiter()
 
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/api/v1/deep-research/plan",
+            "/api/v1/deep-research/run",
+            "/api/v1/contract-analysis/analyze",
+            "/api/v1/contract-analysis/chat",
+            "/api/v1/contract-analysis/compare",
+            "/api/v1/contract-analysis/draft/plan",
+            "/api/v1/contract-analysis/draft/generate",
+            "/api/v1/contract-analysis/practice-profile",
+            "/api/v1/workflows/3f2b8c1e-1111-2222-3333-444455556666/run",
+            "/api/v1/review-tables/3f2b8c1e-1111-2222-3333-444455556666/run",
+        ],
+    )
+    def test_expensive_ai_paths_have_lower_limits(self, path):
+        from app.middleware.security import rate_limit_bucket
+
+        assert self._limiter()._get_limit(rate_limit_bucket(path)) == (5, 60)
+
+    def test_reindex_is_throttled(self):
+        assert self._limiter()._get_limit("/api/v1/settings/reindex") == (2, 300)
+
     def test_ids_are_collapsed(self):
         from app.middleware.security import rate_limit_bucket
 
@@ -685,7 +710,14 @@ class TestRateLimitBuckets:
     def test_every_rule_names_a_real_route(self, app):
         """A rule for a route that does not exist is dead configuration."""
         limiter = self._limiter()
-        paths = set(app.openapi()["paths"])
+        # OpenAPI names parameters by purpose; runtime buckets use {id}.
+        paths = {
+            "/".join(
+                "{id}" if part.startswith("{") and part.endswith("}") else part
+                for part in path.split("/")
+            )
+            for path in app.openapi()["paths"]
+        }
         for pattern in limiter.limits:
             if pattern == "default":
                 continue

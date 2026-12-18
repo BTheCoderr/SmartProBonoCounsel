@@ -460,6 +460,32 @@ def test_a_rejection_ends_the_run_and_only_named_approvers_may_decide(client, au
     assert client.post(f"{url}/resume", headers=headers(owner)).status_code == 400
 
 
+def test_duplicate_revalidates_named_approvers(client):
+    owner, member = make_user("owner"), make_user("member")
+    matter_id = make_shared_matter(owner, member)
+    wf = _create(client, owner, steps=[_approval([member.id])], matter_id=matter_id)
+    url = f"/api/v1/workflows/{wf['id']}/duplicate"
+    assert client.post(url, headers=headers(owner), json={}).status_code == 422
+    assert (
+        client.post(url, headers=headers(owner), json={"matter_id": matter_id}).status_code
+        == 201
+    )
+
+
+def test_restore_revalidates_named_approvers(client):
+    owner, member = make_user("owner"), make_user("member")
+    matter_id = make_shared_matter(owner, member)
+    wf = _create(client, owner, steps=[_approval([member.id])], matter_id=matter_id)
+    url = f"/api/v1/workflows/{wf['id']}"
+    with patch(
+        "app.routers.workflows.matters_service.list_members",
+        new_callable=AsyncMock,
+        return_value=[],
+    ):
+        response = client.post(f"{url}/versions/1/restore", headers=headers(owner), json={})
+    assert response.status_code == 422, response.text
+
+
 def test_named_approvers_must_belong_to_the_matter(client):
     owner, member, outsider = make_user("owner"), make_user("member"), make_user("outsider")
     matter_id = make_shared_matter(owner, member)
