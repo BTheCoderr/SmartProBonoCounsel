@@ -1,6 +1,6 @@
 # Deployment Guide
 
-This guide covers the three supported deployment modes for CaseCite.
+This guide covers deployment of SmartProBono Counsel, derived from CaseCite. See [NOTICE.md](../NOTICE.md) for upstream attribution.
 
 ## Deployment Modes
 
@@ -8,7 +8,8 @@ This guide covers the three supported deployment modes for CaseCite.
 |------|----------|----------|---------------|------------|
 | Development | Local dev | SQLite | None | 1 (backend) |
 | Coolify | PaaS hosting | PostgreSQL (external) | Platform-managed | 1 (unified) |
-| Production VPS | Self-hosted | PostgreSQL | Caddy (auto-HTTPS) | 4 |
+| Production VPS | Self-hosted | PostgreSQL | Caddy (auto-HTTPS) | 5 (one-shot frontend publisher) |
+| iMac private acceptance | Operator-approved local build | PostgreSQL | Caddy (loopback only) | 5 (one-shot frontend publisher) |
 
 ---
 
@@ -16,7 +17,7 @@ This guide covers the three supported deployment modes for CaseCite.
 
 ```bash
 # 1. Clone and configure
-git clone https://github.com/thomasunise/casecite.git && cd casecite
+git clone https://github.com/BTheCoderr/SmartProBonoCounsel.git && cd SmartProBonoCounsel
 cp .env.example .env
 # Edit .env — set one provider key (e.g. OPENAI_API_KEY), or leave them all
 # empty and save a personal key under Settings after signing in
@@ -86,8 +87,8 @@ before starting the stack so Caddy can obtain a certificate.
 ssh root@SERVER_IP
 curl -fsSL https://get.docker.com | sh          # Docker + Compose v2
 apt-get install -y git
-git clone https://github.com/thomasunise/casecite.git /opt/casecite
-cd /opt/casecite
+git clone https://github.com/BTheCoderr/SmartProBonoCounsel.git /opt/smartprobonocounsel
+cd /opt/smartprobonocounsel
 ```
 
 Before going live, have to hand: the domain and DNS control; each provider
@@ -111,8 +112,8 @@ python3 scripts/setup_production.py --create-env --domain app.yourfirm.com
 # 2. Validate configuration
 python3 scripts/setup_production.py --validate
 
-# 3. Start all services
-docker compose -f docker-compose.prod.yml up -d
+# 3. Start all services from the reviewed local source (after release approval)
+docker compose -f docker-compose.prod.yml up -d --build
 ```
 
 Copy `SECRET_KEY`, `ENCRYPTION_SALT` and `AUDIT_HMAC_KEY` from `.env` into a
@@ -165,6 +166,77 @@ DOMAIN=app.yourfirm.com
 
 - **Minimum**: 2 CPU, 4 GB RAM, 20 GB SSD
 - **Recommended**: 4 CPU, 8 GB RAM, 50 GB SSD (for larger document corpora)
+
+---
+
+## iMac private acceptance (approval required before starting services)
+
+This is a host acceptance procedure, not an authorization to deploy or publish.
+The default production Compose file builds `smartprobonocounsel:local`; the
+iMac override binds Caddy to `127.0.0.1:8080` and does not publish PostgreSQL
+or Redis. Do not pull the upstream CaseCite application image or expose the
+origin to the LAN. Docker Compose 2.24.4 or newer is required for `!override`.
+
+**Before changing the host:** use a dedicated checkout of the approved candidate
+commit in the Counsel repository, not a working directory belonging to a live
+instance. Record `git rev-parse HEAD` and confirm it matches the reviewed commit.
+Verify available disk/RAM, Docker engine installation, FileVault, encryption
+of the disk holding Docker's VM/volumes, network overlap with 172.28.0.0/24,
+and ownership of any existing `smartprobonocounsel` project resources. Stop
+if there is a collision or any uncertainty; do not delete existing volumes.
+
+The read-only preflight expects an existing, validated `.env`. If a fresh
+dedicated configuration is needed, generate it only after confirming encrypted
+storage and the intended hostname, using `scripts/setup_production.py
+--create-env --domain <approved-hostname> --disk-encrypted`. Do not overwrite or
+rotate existing secrets. Keep `ALLOW_REGISTRATION=false`, server-level provider
+keys unset, and backup encryption keys outside the application environment.
+Never print or share `.env`, secret values, unredacted logs, or full Compose
+configuration.
+
+```bash
+# Read-only checks on the intended host; do not start containers.
+git rev-parse HEAD
+docker compose version
+bash scripts/prepare_imac_beta.sh
+```
+
+The script checks the configuration, FileVault, Docker, loopback binding, and
+whether port 8080 is already in use. It lists the resource names for manual
+review; it cannot certify VM storage encryption or resource ownership.
+A simulated CI preflight is not a substitute for running it on the actual iMac.
+
+After explicit approval to start a **private acceptance** stack, use the
+same pinned checkout, verified environment, project name, and both Compose files:
+
+```bash
+docker compose -p smartprobonocounsel -f docker-compose.prod.yml -f docker-compose.imac.yml up -d --build
+docker compose -p smartprobonocounsel -f docker-compose.prod.yml -f docker-compose.imac.yml ps -a
+curl -fsS http://127.0.0.1:8080/health
+curl -fsS http://127.0.0.1:8080/ready
+```
+
+Expect the backend, PostgreSQL, Redis and Caddy to be healthy and the
+one-shot frontend publisher to exit successfully. Check the actual published
+ports remain loopback-only. Use approved HTTPS access for authentication;
+do not weaken secure-cookie, CORS, RLS, MFA or proxy security to bypass a
+test failure. Tunnel configuration and public access require separate approval.
+
+Record commit, image ID, health/readiness results and timestamps, and test
+with **synthetic documents and accounts only**: authenticated signup/bootstrap
+and MFA, separate-account access denial, document upload and retrieval,
+citation accuracy, persistence after restart, encrypted backup and restore
+in an isolated scratch environment, and Word add-in behavior on a supported
+host. Real provider testing requires explicit approval of provider, data flow
+and spend limits; test with fictional content and a user-owned key. Keep
+binary distribution and real-client admission blocked until their separate
+review gates are satisfied.
+
+For a new acceptance stack, stopping services without deleting data is
+`docker compose -p smartprobonocounsel -f docker-compose.prod.yml -f docker-compose.imac.yml down`.
+Never add `-v`, prune volumes, or run this against an existing live project.
+A restart/rollback of existing data requires the validated backup and matching
+application image, schema and encryption secrets.
 
 ---
 
@@ -280,26 +352,24 @@ worker can report it.
 
 ### Application (image tag)
 
-`docker-compose.prod.yml` runs `CASECITE_IMAGE:CASECITE_TAG` (default: the
-image CI publishes to GHCR, tagged with each commit's full SHA and `latest`).
-Rolling back is choosing an earlier tag — the frontend is copied out of the
-same image, so it rolls back with the backend.
+`docker-compose.prod.yml` runs `CASECITE_IMAGE:CASECITE_TAG` (default:
+`smartprobonocounsel:local`, built from source). This review-only CI does not
+publish registry images. Do not pull the upstream CaseCite image as a Counsel
+rollback. Before changing an existing deployment, preserve the previous
+local image under an immutable operator-controlled tag, record its image ID
+and source commit, and create and verify an encrypted backup. The mutable
+`local` tag is not a reliable rollback point by itself.
 
-```bash
-# 1. Find the tag you were running before (the CD workflow records it in .env;
-#    otherwise: docker images ghcr.io/thomasunise/casecite)
-grep CASECITE_TAG .env
-
-# 2. Start the previous build. Postgres, Redis and the data volume are untouched.
-CASECITE_TAG=<previous-sha> docker compose -f docker-compose.prod.yml pull backend frontend-build
-CASECITE_TAG=<previous-sha> docker compose -f docker-compose.prod.yml up -d
-
-# 3. Make it stick for later `up -d` runs
-sed -i 's/^CASECITE_TAG=.*/CASECITE_TAG=<previous-sha>/' .env
-
-# 4. Verify
-curl -sf https://app.yourfirm.com/health
-```
+Roll back only to a verified, compatible prior image and matching database
+schema, using the same Compose files, project, volumes and encryption
+secrets as the original deployment. Explicitly set both `CASECITE_IMAGE`
+and `CASECITE_TAG` to the preserved image reference, confirm that the
+local image is present before starting, and use `--no-build --pull never` to
+avoid rebuilding or fetching a different application image. Do not run
+rollback without operator approval or use the iMac override on an unrelated
+deployment. Verify health/readiness and application behavior after recovery.
+If a published image is ever approved, use its verified digest and provenance
+rather than an upstream or mutable registry tag.
 
 If the release you are leaving added a database migration, decide whether to
 keep it (the older code ignores tables and columns it does not know about —
@@ -415,7 +485,7 @@ client text, chat history and password hashes — unless you set
 | File | Contents |
 |---|---|
 | `casecite_<ts>.sql.gz.enc` | PostgreSQL: users, matters, chat history, analyses, audit-log mirror |
-| `rag_data_<ts>.tar.gz.enc` | the `/app/data` volume: uploaded documents (encrypted at rest), ChromaDB vector index, audit-log chain, BYOK key store, sessions, instance secrets |
+| `rag_data_<ts>.tar.gz.enc` | the `/app/data` volume: uploaded documents (encrypted at rest), SQLite vector index, audit-log chain, BYOK key store, sessions, instance secrets |
 
 (Only with `BACKUP_ALLOW_UNENCRYPTED=true` are the files written without the
 `.enc` suffix.)
