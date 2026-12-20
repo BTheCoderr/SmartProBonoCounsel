@@ -74,9 +74,11 @@ def collect(distributions, output):
                     continue
                 path = Path(dist.locate_file(record))
                 reason = None
-                if relative.is_absolute() or ".." in relative.parts:
-                    reason = "outside distribution root"
-                elif not path.resolve().is_relative_to(root):
+                if (
+                    relative.is_absolute()
+                    or ".." in relative.parts
+                    or not path.resolve().is_relative_to(root)
+                ):
                     reason = "outside distribution root"
                 elif not path.is_file():
                     reason = "missing or not a regular file"
