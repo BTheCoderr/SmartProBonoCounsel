@@ -1,0 +1,29 @@
+# Development preview: private HTTPS, distinct project resources, no public ports.
+# Requires Compose >= 2.24.4. Use only with docker-compose.prod.yml.
+services:
+  caddy:
+    ports: !override
+      - "127.0.0.1:8443:443"
+    environment:
+      DOMAIN: localhost
+  backend:
+    image: smartprobonocounsel:quickstart
+    build:
+      args:
+        SOURCE_COMMIT: ${COUNSEL_SOURCE_COMMIT:-unknown}
+    environment:
+      FRONTEND_URL: https://localhost:8443
+      CORS_ORIGINS: https://localhost:8443
+      ALLOWED_HOSTS: localhost
+      TRUSTED_PROXIES: 172.29.0.0/24
+      ALLOW_REGISTRATION: "false"
+  frontend-build:
+    image: smartprobonocounsel:quickstart
+    build:
+      args:
+        SOURCE_COMMIT: ${COUNSEL_SOURCE_COMMIT:-unknown}
+networks:
+  casecite_network:
+    ipam:
+      config: !override
+        - subnet: 172.29.0.0/24

@@ -86,6 +86,8 @@ continues to apply to those versions.
 
 ## Quick start
 
+**Private local development preview:** a proposed fresh-install script is under review in PR #5. See [Community Edition installer](docs/quickstart.md) for prerequisite checks, loopback HTTPS, encrypted-storage confirmation and recovery. It is not a vetted public release. The manual server deployment below publishes HTTP/HTTPS ports on the host; do not use it for an isolated local trial.
+
 ### Prerequisites
 
 - Docker + Docker Compose
