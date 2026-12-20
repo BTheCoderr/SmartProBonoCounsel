@@ -22,8 +22,9 @@ This file is generated — do not edit it by hand. Regenerate it whenever
 python3 scripts/generate_notice.py
 ```
 
-No dependency is distributed under GPL, AGPL, SSPL, BUSL, Commons Clause or
-non-commercial terms. `psycopg2-binary` is LGPL and is used unmodified as a
+The application lockfile license policy rejects GPL, AGPL, SSPL, BUSL, Commons
+Clause and non-commercial terms. This is not a claim about all software in
+the container's Debian/base-image layers. `psycopg2-binary` is LGPL and is used unmodified as a
 dynamically linked library. PyMuPDF (AGPL) is deliberately not a dependency
 (see `backend/requirements.txt`).
 
@@ -221,6 +222,14 @@ The image is built on `python:3.11-slim` (Debian) and installs nginx, curl,
 gosu, libmagic, libffi and tesseract-ocr from the Debian archive. Each is
 distributed under its own license; the copyright and license files are inside
 the image at `/usr/share/doc/<package>/copyright`.
+
+## Tokenizer encoding
+
+The build caches `cl100k_base` from the upstream tiktoken encoding source.
+The [upstream maintainer clarification](https://github.com/openai/tiktoken/issues/92)
+confirms the encoding files are covered by the [MIT license](https://github.com/openai/tiktoken/blob/main/LICENSE).
+Preserve the applicable tiktoken copyright and license notice with the encoding;
+verify its checksum and notice inclusion for the exact candidate before distributing.
 
 ## Fonts
 

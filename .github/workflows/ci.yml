@@ -188,6 +188,9 @@ jobs:
           cmp .env "$tmp/test.env"
           echo "Simulated host preflight passed; physical macOS acceptance remains required."
 
+      - name: Test distribution evidence collector
+        run: python3 -m unittest discover -s scripts -p test_collect_python_license_evidence.py
+
       - name: Run Ruff (Linter)
         run: |
           ruff check backend/app scripts --output-format=github
@@ -1096,12 +1099,30 @@ jobs:
           docker cp counsel-ci-app:/app/NOTICE.md distribution-evidence/NOTICE.md
           docker cp counsel-ci-app:/app/third-party-licenses distribution-evidence/third-party-licenses
           docker exec counsel-ci-app dpkg-query -W > distribution-evidence/debian-packages.txt
+          docker exec counsel-ci-app dpkg-query -W -f='${binary:Package}\t${Version}\t${Architecture}\t${source:Package}\t${source:Version}\n' > distribution-evidence/debian-source-packages.tsv
+          docker exec counsel-ci-app tar -C /usr/share -czf - common-licenses > distribution-evidence/debian-common-licenses.tar.gz
           docker exec counsel-ci-app sh -ec 'find /usr/share/doc -name copyright -print0 | tar --null -T - -czf -' > distribution-evidence/debian-copyright.tar.gz
           docker exec counsel-ci-app python -c 'import importlib.metadata as m, json; print(json.dumps(sorted([{"name": d.metadata.get("Name", ""), "version": d.version, "license": d.metadata.get("License"), "license_expression": d.metadata.get("License-Expression"), "license_files": d.metadata.get_all("License-File") or []} for d in m.distributions()], key=lambda p: p["name"].lower()), indent=2))' > distribution-evidence/python-packages.json
+          docker exec -i -u appuser counsel-ci-app python - < scripts/collect_python_license_evidence.py > distribution-evidence/python-license-notices.tar.gz
           docker exec counsel-ci-app find /opt/tiktoken -type f -exec sha256sum '{}' + > distribution-evidence/tokenizer-sha256.txt
           docker exec counsel-ci-app printenv SOURCE_COMMIT > distribution-evidence/source-commit.txt
           test -s distribution-evidence/debian-copyright.tar.gz
           test -s distribution-evidence/python-packages.json
+          test -s distribution-evidence/debian-source-packages.tsv
+          tar -tzf distribution-evidence/debian-common-licenses.tar.gz > /dev/null
+          python3 - <<'PY'
+          import hashlib, json, tarfile
+          from collections import Counter
+          with open("distribution-evidence/python-packages.json") as inventory:
+              expected = Counter((p["name"], p["version"]) for p in json.load(inventory))
+          with tarfile.open("distribution-evidence/python-license-notices.tar.gz") as archive:
+              manifest = json.load(archive.extractfile("manifest.json"))
+              assert Counter((p["name"], p["version"]) for p in manifest) == expected
+              notices = [n for p in manifest for n in p["notice_files"]]
+              assert notices, "No installed Python notice files collected"
+              for notice in notices:
+                  assert hashlib.sha256(archive.extractfile(notice["archive_path"]).read()).hexdigest() == notice["sha256"]
+          PY
           test -s distribution-evidence/tokenizer-sha256.txt
 
       - name: Upload distribution review evidence
