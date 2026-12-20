@@ -202,6 +202,8 @@ def make_openai(
     custom endpoint with no key (e.g. local Ollama), a placeholder is used since
     the SDK requires a non-empty key but local servers ignore it.
     """
+    if settings.hosted_zero_ai_spend:
+        return None
     base_url = _runtime["base_url"]
     key = api_key or settings.openai_api_key
     if base_url and not key:
@@ -328,6 +330,8 @@ def openai_chat_sync(client, *, purpose: str = "chat", **kwargs):
 
 async def load_from_storage() -> None:
     """Refresh the runtime config from encrypted instance storage (admin-set)."""
+    if settings.hosted_zero_ai_spend:
+        return
     try:
         from app.services.instance_settings import get_secret
 

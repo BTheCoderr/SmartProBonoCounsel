@@ -41,6 +41,8 @@ RERANK_TEXT_LIMIT = 4_000
 
 
 def _cohere_key(user_keys: UserAPIKeys | None) -> str | None:
+    if settings.hosted_zero_ai_spend:
+        return None
     key = getattr(user_keys, "cohere", None) if user_keys else None
     return key or settings.cohere_api_key or None
 

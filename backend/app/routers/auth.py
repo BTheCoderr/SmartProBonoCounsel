@@ -59,6 +59,7 @@ from app.models.schemas import (
     EmailLoginRequest,
     ForgotPasswordRequest,
     RegisterRequest,
+    RegistrationEmailRequest,
     ResetPasswordRequest,
     VerifyResetTokenRequest,
 )
@@ -74,6 +75,7 @@ from app.services.auth import (
     password_reset_service,
 )
 from app.services.device_auth import device_auth_service, format_user_code, normalize_user_code
+from app.services import registration_verification
 from app.utils.ip_resolution import get_client_ip
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
@@ -293,6 +295,35 @@ async def dev_login(request: Request, response: Response, body: DemoLoginRequest
     )
 
 
+@router.post("/register/start", response_model=MessageResponse)
+async def start_registration(
+    request: Request,
+    body: RegistrationEmailRequest,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+) -> MessageResponse:
+    """Request an ownership code without collecting a password or creating an account."""
+    from app.services.email import email_enabled
+
+    if not (settings.hosted_verified_registration and settings.allow_registration):
+        raise ForbiddenError("Public registration is disabled")
+    if not email_enabled():
+        raise ServiceUnavailableError("Registration email is unavailable")
+
+    email = body.email.lower().strip()
+    await asyncio.to_thread(
+        registration_verification.admit_email_attempt, email, get_client_ip(request)
+    )
+    user_count = (await db.execute(select(func.count()).select_from(DBUser))).scalar_one()
+    if user_count:
+        existing = await db.execute(select(DBUser.id).where(DBUser.email == email))
+        if existing.scalar_one_or_none() is None:
+            background_tasks.add_task(registration_verification.deliver_code, email)
+    return MessageResponse(
+        message="If registration is available for this email, you will receive a code."
+    )
+
+
 @router.post("/register", response_model=LoginResponse, status_code=201)
 async def register(
     request: Request,
@@ -362,6 +393,15 @@ async def register(
                     "Self-service registration is disabled. Ask an administrator for an invite.",
                 )
 
+        verified_signup = bool(user_count and settings.hosted_verified_registration)
+        if verified_signup:
+            if not settings.allow_registration:
+                raise ForbiddenError("Public registration is disabled")
+            if not await asyncio.to_thread(
+                registration_verification.check_code, email, body.registration_code
+            ):
+                raise BadRequestError("Invalid or expired registration code")
+
         existing = await db.execute(select(DBUser).where(DBUser.email == email))
         if existing.scalar_one_or_none() is not None:
             raise ConflictError("An account with this email already exists.")
@@ -399,6 +439,11 @@ async def register(
         # PBKDF2 (600k iterations) is CPU-bound — run it off the event loop.
         password_hash = await asyncio.to_thread(hash_password, body.password)
 
+        if verified_signup and not await asyncio.to_thread(
+            registration_verification.consume_code, email, body.registration_code
+        ):
+            raise BadRequestError("Invalid or expired registration code")
+
         db_user = DBUser(
             id=str(uuid.uuid4()),
             email=email,
@@ -434,7 +479,10 @@ async def register(
         event_type=AuditEventType.USER_CREATE,
         user_id=user.id,
         user_email=user.email,
-        details={"method": "self_hosted_register", "roles": initial_roles},
+        details={
+            "method": "verified_register" if verified_signup else "self_hosted_register",
+            "roles": initial_roles,
+        },
         ip_address=get_client_ip(request),
     )
 
@@ -1138,6 +1186,11 @@ async def forgot_password(
     depend on whether an account exists or on the mail provider.
     """
     email = body.email.lower().strip()
+
+    if settings.hosted_verified_registration:
+        await asyncio.to_thread(
+            registration_verification.admit_email_attempt, email, get_client_ip(request)
+        )
 
     # Only accounts that HAVE a local password can reset it. An SSO-only account
     # (password_hash is NULL) is treated exactly like an unknown address:

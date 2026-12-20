@@ -156,7 +156,9 @@ class EmbeddingService:
 
     def is_usable(self) -> bool:
         """True when an embedding request has somewhere to go (server or key)."""
-        return bool(self.base_url or self.resolve_route(None).api_key)
+        return not settings.hosted_zero_ai_spend and bool(
+            self.base_url or self.resolve_route(None).api_key
+        )
 
     async def probe(self, base_url: str, model: str, api_key: str | None = None) -> int:
         """Embed a test string on a server before switching to it; return the vector size.
