@@ -1,0 +1,245 @@
+{
+  "tested_pr_head": "0638e43451a32a7860db2ed124132ab3f1b1bd33",
+  "tested_merge_revision": "41254e3ddc488f7e60146454f7504a9992fd8476",
+  "artifact_id": 17382061598,
+  "native_paths_not_exact_source_versions": true,
+  "distributions": [
+    {
+      "name": "asyncpg",
+      "version": "0.29.0",
+      "native_files": [
+        "asyncpg/pgproto/pgproto.cpython-311-x86_64-linux-gnu.so",
+        "asyncpg/protocol/protocol.cpython-311-x86_64-linux-gnu.so"
+      ]
+    },
+    {
+      "name": "cffi",
+      "version": "2.1.0",
+      "native_files": [
+        "_cffi_backend.cpython-311-x86_64-linux-gnu.so"
+      ]
+    },
+    {
+      "name": "charset-normalizer",
+      "version": "3.4.9",
+      "native_files": [
+        "ada92cb5d92a588d1b93__mypyc.cpython-311-x86_64-linux-gnu.so",
+        "charset_normalizer/cd.cpython-311-x86_64-linux-gnu.so",
+        "charset_normalizer/md.cpython-311-x86_64-linux-gnu.so"
+      ]
+    },
+    {
+      "name": "cryptography",
+      "version": "50.0.2",
+      "native_files": [
+        "cryptography/hazmat/bindings/_rust.abi3.so"
+      ]
+    },
+    {
+      "name": "greenlet",
+      "version": "3.5.3",
+      "native_files": [
+        "greenlet/_greenlet.cpython-311-x86_64-linux-gnu.so",
+        "greenlet/tests/_test_extension.cpython-311-x86_64-linux-gnu.so",
+        "greenlet/tests/_test_extension_cpp.cpython-311-x86_64-linux-gnu.so"
+      ]
+    },
+    {
+      "name": "httptools",
+      "version": "0.8.0",
+      "native_files": [
+        "httptools/parser/parser.cpython-311-x86_64-linux-gnu.so",
+        "httptools/parser/url_parser.cpython-311-x86_64-linux-gnu.so"
+      ]
+    },
+    {
+      "name": "jiter",
+      "version": "0.18.0",
+      "native_files": [
+        "jiter/jiter.cpython-311-x86_64-linux-gnu.so"
+      ]
+    },
+    {
+      "name": "lxml",
+      "version": "6.1.1",
+      "native_files": [
+        "lxml/_elementpath.cpython-311-x86_64-linux-gnu.so",
+        "lxml/builder.cpython-311-x86_64-linux-gnu.so",
+        "lxml/etree.cpython-311-x86_64-linux-gnu.so",
+        "lxml/html/_difflib.cpython-311-x86_64-linux-gnu.so",
+        "lxml/html/diff.cpython-311-x86_64-linux-gnu.so",
+        "lxml/objectify.cpython-311-x86_64-linux-gnu.so",
+        "lxml/sax.cpython-311-x86_64-linux-gnu.so"
+      ]
+    },
+    {
+      "name": "MarkupSafe",
+      "version": "3.0.3",
+      "native_files": [
+        "markupsafe/_speedups.cpython-311-x86_64-linux-gnu.so"
+      ]
+    },
+    {
+      "name": "numpy",
+      "version": "1.26.4",
+      "native_files": [
+        "numpy.libs/libgfortran-040039e1.so.5.0.0",
+        "numpy.libs/libopenblas64_p-r0-0cf96a72.3.23.dev.so",
+        "numpy.libs/libquadmath-96973f99.so.0.0.0",
+        "numpy/core/_multiarray_tests.cpython-311-x86_64-linux-gnu.so",
+        "numpy/core/_multiarray_umath.cpython-311-x86_64-linux-gnu.so",
+        "numpy/core/_operand_flag_tests.cpython-311-x86_64-linux-gnu.so",
+        "numpy/core/_rational_tests.cpython-311-x86_64-linux-gnu.so",
+        "numpy/core/_simd.cpython-311-x86_64-linux-gnu.so",
+        "numpy/core/_struct_ufunc_tests.cpython-311-x86_64-linux-gnu.so",
+        "numpy/core/_umath_tests.cpython-311-x86_64-linux-gnu.so",
+        "numpy/fft/_pocketfft_internal.cpython-311-x86_64-linux-gnu.so",
+        "numpy/linalg/_umath_linalg.cpython-311-x86_64-linux-gnu.so",
+        "numpy/linalg/lapack_lite.cpython-311-x86_64-linux-gnu.so",
+        "numpy/random/_bounded_integers.cpython-311-x86_64-linux-gnu.so",
+        "numpy/random/_common.cpython-311-x86_64-linux-gnu.so",
+        "numpy/random/_generator.cpython-311-x86_64-linux-gnu.so",
+        "numpy/random/_mt19937.cpython-311-x86_64-linux-gnu.so",
+        "numpy/random/_pcg64.cpython-311-x86_64-linux-gnu.so",
+        "numpy/random/_philox.cpython-311-x86_64-linux-gnu.so",
+        "numpy/random/_sfc64.cpython-311-x86_64-linux-gnu.so",
+        "numpy/random/bit_generator.cpython-311-x86_64-linux-gnu.so",
+        "numpy/random/mtrand.cpython-311-x86_64-linux-gnu.so"
+      ]
+    },
+    {
+      "name": "pillow",
+      "version": "13.0.0",
+      "native_files": [
+        "PIL/_avif.cpython-311-x86_64-linux-gnu.so",
+        "PIL/_imaging.cpython-311-x86_64-linux-gnu.so",
+        "PIL/_imagingcms.cpython-311-x86_64-linux-gnu.so",
+        "PIL/_imagingft.cpython-311-x86_64-linux-gnu.so",
+        "PIL/_imagingmath.cpython-311-x86_64-linux-gnu.so",
+        "PIL/_imagingmorph.cpython-311-x86_64-linux-gnu.so",
+        "PIL/_imagingtk.cpython-311-x86_64-linux-gnu.so",
+        "PIL/_webp.cpython-311-x86_64-linux-gnu.so",
+        "pillow.libs/libXau-154567c4.so.6.0.0",
+        "pillow.libs/libavif-c6062d5f.so.16.4.2",
+        "pillow.libs/libbrotlicommon-53534446.so.1.2.0",
+        "pillow.libs/libbrotlidec-7e5462ba.so.1.2.0",
+        "pillow.libs/libfreetype-57f805ba.so.6.20.6",
+        "pillow.libs/libharfbuzz-fb49c9fc.so.0.61450.0",
+        "pillow.libs/libjpeg-6dc8d115.so.62.4.0",
+        "pillow.libs/liblcms2-88eaba2f.so.2.0.19",
+        "pillow.libs/liblzma-de26b416.so.5.8.4",
+        "pillow.libs/libopenjp2-e530e1bf.so.2.5.4",
+        "pillow.libs/libpng16-1d1ba958.so.16.58.0",
+        "pillow.libs/libsharpyuv-0066295b.so.0.1.2",
+        "pillow.libs/libtiff-20b7e810.so.6.3.0",
+        "pillow.libs/libwebp-51b0b3f7.so.7.2.0",
+        "pillow.libs/libwebpdemux-9fe2abcc.so.2.0.17",
+        "pillow.libs/libwebpmux-8fb1c9f6.so.3.1.2",
+        "pillow.libs/libxcb-9065bb12.so.1.1.0",
+        "pillow.libs/libzstd-40ad5e7e.so.1.5.7"
+      ]
+    },
+    {
+      "name": "protobuf",
+      "version": "5.29.6",
+      "native_files": [
+        "google/_upb/_message.abi3.so"
+      ]
+    },
+    {
+      "name": "psycopg2-binary",
+      "version": "2.9.9",
+      "native_files": [
+        "psycopg2/_psycopg.cpython-311-x86_64-linux-gnu.so",
+        "psycopg2_binary.libs/libcom_err-2abe824b.so.2.1",
+        "psycopg2_binary.libs/libcrypto-7d0e8add.so.1.1",
+        "psycopg2_binary.libs/libgssapi_krb5-497db0c6.so.2.2",
+        "psycopg2_binary.libs/libk5crypto-b1f99d5c.so.3.1",
+        "psycopg2_binary.libs/libkeyutils-dfe70bd6.so.1.5",
+        "psycopg2_binary.libs/libkrb5-fcafa220.so.3.3",
+        "psycopg2_binary.libs/libkrb5support-d0bcff84.so.0.1",
+        "psycopg2_binary.libs/liblber-1c2d2bfc.so.2.0.200",
+        "psycopg2_binary.libs/libldap-1b002981.so.2.0.200",
+        "psycopg2_binary.libs/libpcre-9513aab5.so.1.2.0",
+        "psycopg2_binary.libs/libpq-e8a033dd.so.5.16",
+        "psycopg2_binary.libs/libsasl2-883649fd.so.3.0.0",
+        "psycopg2_binary.libs/libselinux-0922c95c.so.1",
+        "psycopg2_binary.libs/libssl-3e69114b.so.1.1"
+      ]
+    },
+    {
+      "name": "pydantic_core",
+      "version": "2.46.4",
+      "native_files": [
+        "pydantic_core/_pydantic_core.cpython-311-x86_64-linux-gnu.so"
+      ]
+    },
+    {
+      "name": "pypdfium2",
+      "version": "5.11.0",
+      "native_files": [
+        "pypdfium2_raw/libpdfium.so"
+      ]
+    },
+    {
+      "name": "PyYAML",
+      "version": "6.0.3",
+      "native_files": [
+        "yaml/_yaml.cpython-311-x86_64-linux-gnu.so"
+      ]
+    },
+    {
+      "name": "regex",
+      "version": "2026.7.10",
+      "native_files": [
+        "regex/_regex.cpython-311-x86_64-linux-gnu.so"
+      ]
+    },
+    {
+      "name": "SQLAlchemy",
+      "version": "2.0.28",
+      "native_files": [
+        "sqlalchemy/cyextension/collections.cpython-311-x86_64-linux-gnu.so",
+        "sqlalchemy/cyextension/immutabledict.cpython-311-x86_64-linux-gnu.so",
+        "sqlalchemy/cyextension/processors.cpython-311-x86_64-linux-gnu.so",
+        "sqlalchemy/cyextension/resultproxy.cpython-311-x86_64-linux-gnu.so",
+        "sqlalchemy/cyextension/util.cpython-311-x86_64-linux-gnu.so"
+      ]
+    },
+    {
+      "name": "tiktoken",
+      "version": "0.14.0",
+      "native_files": [
+        "tiktoken/_tiktoken.cpython-311-x86_64-linux-gnu.so"
+      ]
+    },
+    {
+      "name": "uvloop",
+      "version": "0.22.1",
+      "native_files": [
+        "uvloop/loop.cpython-311-x86_64-linux-gnu.so"
+      ]
+    },
+    {
+      "name": "watchfiles",
+      "version": "1.2.0",
+      "native_files": [
+        "watchfiles/_rust_notify.cpython-311-x86_64-linux-gnu.so"
+      ]
+    },
+    {
+      "name": "websockets",
+      "version": "14.2",
+      "native_files": [
+        "websockets/speedups.cpython-311-x86_64-linux-gnu.so"
+      ]
+    },
+    {
+      "name": "wrapt",
+      "version": "2.5.2",
+      "native_files": [
+        "wrapt/_wrappers.cpython-311-x86_64-linux-gnu.so"
+      ]
+    }
+  ]
+}
