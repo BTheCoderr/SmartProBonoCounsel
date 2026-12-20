@@ -33,8 +33,9 @@ services:
     environment:
       - DOMAIN=${DOMAIN:-localhost}
     healthcheck:
-      # Caddy's admin endpoint (localhost:2019) answers once config is loaded
-      test: ["CMD", "wget", "-q", "--spider", "http://localhost:2019/config/"]
+      # The admin listener uses IPv4 loopback; Alpine wget can resolve localhost
+      # to ::1 instead. Use a GET and discard the configuration body.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
       interval: 30s
       timeout: 5s
       retries: 3
