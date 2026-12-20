@@ -10,9 +10,10 @@ Retain upstream notices.
 The project is licensed under the Apache License 2.0 (see `LICENSE`). It is built
 on the open-source packages below, each distributed under its own license.
 This file inventories runtime package license metadata. It does not reproduce
-all license texts. Python and system package notices are supplied with the
-packages; frontend and Word package repositories are linked below.
-Verify and include all required license texts in distributed artifacts.
+all license texts. Many Python and system package notices are supplied with
+packages; frontend and Word package repositories are linked below. Package
+metadata alone does not establish notice completeness. Verify and include all
+required license texts in distributed artifacts.
 
 This file is generated — do not edit it by hand. Regenerate it whenever
 `backend/requirements.lock`, `frontend/package-lock.json`, or
@@ -147,6 +148,20 @@ universal, so it includes a few packages that install only on some platforms.
 | [wrapt](https://github.com/GrahamDumpleton/wrapt) | 2.5.2 | BSD-2-Clause |
 | [xlrd](http://www.python-excel.org/) | 2.0.2 | BSD |
 | [xlsxwriter](https://github.com/jmcnamara/XlsxWriter) | 3.2.9 | BSD-2-Clause |
+
+## Supplemental Python attribution
+
+The following reviewed releases did not include a standalone license or
+notice file in their installed Python distribution records. The Apache-2.0
+license text is supplied in `LICENSE`. These attributions supplement, rather
+than replace, any required upstream notices.
+
+- **opentelemetry-util-http 0.66b2** — Copyright The OpenTelemetry Authors;
+  Apache-2.0. [Source release](https://github.com/open-telemetry/opentelemetry-python-contrib/tree/v0.66b2/util/opentelemetry-util-http) and
+  [license](https://github.com/open-telemetry/opentelemetry-python-contrib/blob/v0.66b2/LICENSE).
+- **pinecone-plugin-interface 0.0.7** — Author: Pinecone Systems, Inc.
+  (Apache-2.0, [version-specific PyPI metadata](https://pypi.org/project/pinecone-plugin-interface/0.0.7/)).
+  Original source notice completeness remains to be verified.
 
 ## JavaScript (frontend bundle)
 

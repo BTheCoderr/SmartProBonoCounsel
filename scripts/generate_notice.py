@@ -65,9 +65,10 @@ Retain upstream notices.
 The project is licensed under the Apache License 2.0 (see `LICENSE`). It is built
 on the open-source packages below, each distributed under its own license.
 This file inventories runtime package license metadata. It does not reproduce
-all license texts. Python and system package notices are supplied with the
-packages; frontend and Word package repositories are linked below.
-Verify and include all required license texts in distributed artifacts.
+all license texts. Many Python and system package notices are supplied with
+packages; frontend and Word package repositories are linked below. Package
+metadata alone does not establish notice completeness. Verify and include all
+required license texts in distributed artifacts.
 
 This file is generated — do not edit it by hand. Regenerate it whenever
 `backend/requirements.lock`, `frontend/package-lock.json`, or
@@ -191,6 +192,35 @@ def forbidden(rows: list[tuple[str, str, str, str]]) -> list[str]:
     return bad
 
 
+
+def supplemental_python_notices(pins: list[tuple[str, str]]) -> str:
+    """Return reviewed attribution only for the exact installed-release pins."""
+    active = set(pins)
+    rows = []
+    if ("opentelemetry-util-http", "0.66b2") in active:
+        rows.append(
+            "- **opentelemetry-util-http 0.66b2** — Copyright The OpenTelemetry Authors;\n"
+            "  Apache-2.0. [Source release](https://github.com/open-telemetry/opentelemetry-python-contrib/tree/v0.66b2/util/opentelemetry-util-http) and\n"
+            "  [license](https://github.com/open-telemetry/opentelemetry-python-contrib/blob/v0.66b2/LICENSE)."
+        )
+    if ("pinecone-plugin-interface", "0.0.7") in active:
+        rows.append(
+            "- **pinecone-plugin-interface 0.0.7** — Author: Pinecone Systems, Inc.\n"
+            "  (Apache-2.0, [version-specific PyPI metadata](https://pypi.org/project/pinecone-plugin-interface/0.0.7/)).\n"
+            "  Original source notice completeness remains to be verified."
+        )
+    if not rows:
+        return ""
+    return (
+        "\n\n## Supplemental Python attribution\n\n"
+        "The following reviewed releases did not include a standalone license or\n"
+        "notice file in their installed Python distribution records. The Apache-2.0\n"
+        "license text is supplied in `LICENSE`. These attributions supplement, rather\n"
+        "than replace, any required upstream notices.\n\n"
+        + "\n".join(rows)
+    )
+
+
 def build() -> tuple[str, list[str]]:
     pins = locked_python_packages()
     with ThreadPoolExecutor(max_workers=8) as pool:
@@ -203,6 +233,7 @@ def build() -> tuple[str, list[str]]:
         + f"{len(python_rows)} packages pinned in `backend/requirements.lock`. The lock is\n"
         + "universal, so it includes a few packages that install only on some platforms.\n\n"
         + table(python_rows)
+        + supplemental_python_notices(pins)
         + "\n\n## JavaScript (frontend bundle)\n\n"
         + f"{len(npm_rows)} production packages in `frontend/package-lock.json`.\n\n"
         + table(npm_rows)
