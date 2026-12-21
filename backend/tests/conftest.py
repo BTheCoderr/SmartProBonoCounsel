@@ -42,6 +42,7 @@ _TEST_DATA_DIR = tempfile.mkdtemp(prefix="casecite-tests-")
 atexit.register(shutil.rmtree, _TEST_DATA_DIR, ignore_errors=True)
 os.environ.setdefault("UPLOAD_DIR", os.path.join(_TEST_DATA_DIR, "uploads"))
 os.environ.setdefault("CHROMA_PERSIST_DIR", os.path.join(_TEST_DATA_DIR, "chroma"))
+os.environ.setdefault("SQLITE_VECTOR_PATH", os.path.join(_TEST_DATA_DIR, "vectors.sqlite3"))
 os.environ.setdefault(
     "DATABASE_URL",
     "sqlite+aiosqlite:///" + os.path.join(_TEST_DATA_DIR, "casecite.db").replace(os.sep, "/"),
@@ -219,7 +220,12 @@ def audit_service_isolated(tmp_path):
 
 @pytest.fixture
 def chroma_db(tmp_path):
-    """Create an isolated ChromaDB instance with a temp directory."""
+    """Exercise the configured real local backend in an isolated directory."""
+    if os.environ.get("VECTOR_DB", "sqlite") == "sqlite":
+        from app.services.vectordb import SQLiteDB
+
+        yield SQLiteDB(str(tmp_path / "vectors.sqlite3"))
+        return
     import chromadb
     from chromadb.config import Settings as ChromaSettings
 

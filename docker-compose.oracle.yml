@@ -21,7 +21,7 @@
 # built on an Intel runner, so it is not an ARM image. python:3.11-slim,
 # node:24-slim, postgres:16-alpine, redis:7-alpine and caddy:2-alpine publish
 # arm64 tags. The Python lockfile has no torch or CUDA packages. onnxruntime
-# 1.27.0, chromadb 1.5.9 and tiktoken 0.14.0 publish aarch64 wheels; confirm
+# 1.27.0, and tiktoken 0.14.0 publish aarch64 wheels; confirm
 # those wheels resolve during the VM build before inviting anyone.
 #
 # Ports 80 and 443 are the only published ports. Caddy obtains a Let's
@@ -115,7 +115,8 @@ services:
       - ALLOW_REGISTRATION=false
       - REGISTRATION_BOOTSTRAP_TOKEN=${REGISTRATION_BOOTSTRAP_TOKEN:?Set REGISTRATION_BOOTSTRAP_TOKEN for the first admin only}
       - DB_SSL=${DB_SSL:-internal}
-      - VECTOR_DB=chroma
+      - VECTOR_DB=sqlite
+      - SQLITE_VECTOR_PATH=/app/data/vectors.sqlite3
       - CHROMA_PERSIST_DIR=/app/data/chroma
       - UPLOAD_DIR=/app/data/uploads
       - CORS_ORIGINS=${CORS_ORIGINS:-https://${DOMAIN}}

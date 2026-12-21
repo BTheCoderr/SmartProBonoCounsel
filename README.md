@@ -8,6 +8,8 @@ Open-source legal research, document review, drafting and patent workflows. Lear
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
+[Public frontend preview](https://bthecoderr.github.io/SmartProBonoCounsel/) (interface only) · [Release review](https://github.com/BTheCoderr/SmartProBonoCounsel/pull/5) · [Contribute](CONTRIBUTING.md) · [Security](SECURITY.md)
+
 SmartProBono Counsel is an **open-source, self-hosted** legal research platform. Upload your firm's documents, ask questions, and research cases & judges — on infrastructure you control. Documents, the search index and chat history are stored on your own servers. AI features send your questions and the relevant document text to the AI providers **you** configure, under your own API keys (BYOK); nothing is sent to the project maintainers, and there is no telemetry. See [What leaves your infrastructure](#what-leaves-your-infrastructure).
 
 ## What it does
@@ -84,6 +86,8 @@ continues to apply to those versions.
 
 ## Quick start
 
+**Private local development preview:** a proposed fresh-install script is under review in PR #5. See [Community Edition installer](docs/quickstart.md) for prerequisite checks, loopback HTTPS, encrypted-storage confirmation and recovery. It is not a vetted public release. The manual server deployment below publishes HTTP/HTTPS ports on the host; do not use it for an isolated local trial.
+
 ### Prerequisites
 
 - Docker + Docker Compose
@@ -94,7 +98,8 @@ continues to apply to those versions.
 ### Run it (self-contained: bundles Postgres, Redis, and an HTTPS proxy)
 
 ```bash
-git clone https://github.com/BTheCoderr/SmartProBonoCounsel.git counsel-local && cd counsel-local
+# During release review, application source is on the development branch:
+git clone --branch fix/local-vector-storage https://github.com/BTheCoderr/SmartProBonoCounsel.git counsel-local && cd counsel-local
 cp .env.example .env
 
 # 1. Generate the three REQUIRED secrets (the .env.example placeholders
@@ -117,8 +122,8 @@ openssl rand -hex 16   # -> ENCRYPTION_SALT
 #    chat history, analyses) is stored in cleartext in the app, Postgres and
 #    Redis volumes — full-disk encryption of the host is YOUR responsibility.
 
-# 4. Start the full stack (bundled Postgres + Redis + Caddy):
-docker compose -f docker-compose.prod.yml up -d
+# 4. Build Counsel from this checkout and start the full stack:
+docker compose -f docker-compose.prod.yml up -d --build
 ```
 
 `python3 scripts/setup_production.py --create-env --domain <host>` does steps
@@ -214,8 +219,28 @@ Not required to boot, but the product does little without them:
 | `VECTOR_DB` | `chroma` | `chroma` (local) or `pinecone` (stores document text with Pinecone) |
 | `TRUSTED_PROXIES` | `127.0.0.1` | Reverse-proxy IP/CIDR — **required behind a proxy** |
 | `REQUIRE_MFA` | `false` | Require every password account to enrol TOTP MFA |
+| `REQUIRE_ADMIN_MFA` | `false` | Require password accounts with the admin role to enrol TOTP MFA; does not cover custom delegated permissions. `REQUIRE_MFA=true` still requires everyone to enroll. |
 | `SESSION_ABSOLUTE_TIMEOUT_HOURS` / `SESSION_IDLE_TIMEOUT_MINUTES` | `8` / `120` | Session lifetime and idle timeout |
 | `ALLOW_REGISTRATION` | `false` | Allow self-service sign-up after the first account |
+| `HOSTED_ACCOUNT_DAILY_REQUEST_LIMIT` | `0` | Per-account authenticated non-auth API admissions per UTC day (0 disables) |
+| `HOSTED_GLOBAL_DAILY_REQUEST_LIMIT` | `0` | Instance-wide authenticated non-auth API admissions per UTC day (0 disables) |
+| `HOSTED_DAILY_SIGNUP_LIMIT` | `0` | Instance-wide signup admissions per UTC day, excluding first admin bootstrap (0 disables) |
+| `HOSTED_BROWSER_DAILY_SIGNUP_LIMIT` | `0` | Signup admissions per signed daily first-party browser cookie (supplementary; cookies can be cleared) |
+| `HOSTED_DAILY_RESEARCH_LIMIT` | `0` | Per-account chat, deep research plan/run and strategy brief POST admissions per UTC day |
+| `HOSTED_DAILY_UPLOAD_LIMIT` | `0` | Per-account ingestion attempts per UTC day, including cloud imports |
+| `HOSTED_MAX_FILE_BYTES` | `0` | Maximum original file bytes across ingestion sources |
+| `HOSTED_ACCOUNT_STORAGE_BYTES` | `0` | Original document bytes per account at ingestion; replacements require headroom |
+| `HOSTED_ACCOUNT_ACTIVE_JOBS` | `0` | Queued plus running background jobs per account (not synchronous requests) |
+
+Hosted admission limits require Redis when enabled and reject requests if quota
+storage is unavailable. They are shared across workers and browsers, include
+BYOK traffic, and leave authentication/recovery, deletes and job polling
+available. Admission counters are not provider calls or dollar spend.
+Original-document storage admission and active background job limits require
+one API process on a dedicated data directory; derived data, ownership
+transfers and synchronous AI calls are not covered by those limits.
+See [hosted beta policy](docs/hosted-beta-policy.md) for the proposed settings.
+Do not share paid instance keys until provider-side budgets are independently verified.
 | `SENDGRID_API_KEY` | — | Enables password-reset emails (change-password works without it) |
 
 `.env.example` documents every setting.

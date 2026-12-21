@@ -26,6 +26,9 @@ def svc(tmp_path):
     """A service over a real, empty upload directory."""
     with patch("app.services.documents.settings") as mock_settings:
         mock_settings.upload_dir = str(tmp_path)
+        mock_settings.hosted_max_file_bytes = 0
+        mock_settings.hosted_account_storage_bytes = 0
+        mock_settings.hosted_daily_upload_limit = 0
         yield DocumentService()
 
 

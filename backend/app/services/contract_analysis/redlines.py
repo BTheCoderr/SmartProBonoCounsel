@@ -47,6 +47,7 @@ from typing import Any
 from app.services.ai_notice import add_docx_notice
 from app.services.contract_analysis.instructions import bounded_instructions
 from app.services.llm_clients import openai_chat, utility_model
+from app.services.rag.prompt_safety import UNTRUSTED_CONTENT_RULE, untrusted_block
 
 logger = logging.getLogger(__name__)
 
@@ -130,7 +131,8 @@ async def _redraft_clause(
         f"ISSUE: {issue.get('title') or ''}\n"
         f"WHY IT MATTERS: {issue.get('why') or ''}"
         f"{suggested_note}{instructions_note}\n\n"
-        f"CLAUSE TEXT:\n{excerpt}\n\n"
+        f"{UNTRUSTED_CONTENT_RULE}\n\n"
+        f"{untrusted_block('Clause text', excerpt)}\n\n"
         'Return STRICT JSON: {"proposed_text": "the full replacement clause '
         'text", "rationale": "one sentence"}'
     )

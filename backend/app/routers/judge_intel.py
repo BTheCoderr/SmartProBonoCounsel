@@ -10,7 +10,7 @@ Provides endpoints for comprehensive judge research:
 
 import logging
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
 from app.exceptions import AppError, NotFoundError
@@ -24,11 +24,13 @@ from app.models.responses.judge_intel import (
     JudgeSearchResponse,
     JudgeStatsResponse,
 )
-from app.services.auth import TokenData, UserRole, require_roles
+from app.services.audit import AuditEventType, audit_service
+from app.services.auth import TokenData
 from app.services.courtlistener_errors import RESEARCH_ERRORS, courtlistener_http_error
 from app.services.job_queue import RETRY_POLICIES, job_manager
 from app.services.judge_intel import judge_intel
 from app.services.permissions import require_permission
+from app.utils.ip_resolution import get_client_ip
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/judge-intel", tags=["judge-intelligence"])
@@ -257,11 +259,21 @@ async def get_advanced_metrics(
 
 @router.delete("/profile/{judge_id}", response_model=JudgeDeleteResponse)
 async def delete_judge_data(
-    judge_id: int, current_user: TokenData = require_roles(UserRole.ADMIN)
+    judge_id: int,
+    request: Request,
+    current_user: TokenData = require_permission("admin.settings"),
 ) -> JudgeDeleteResponse:
     """Delete cached data for a judge (to refresh). Admin only."""
     try:
         await judge_intel.delete_judge_cache(judge_id)
+        await audit_service.log_event(
+            event_type=AuditEventType.DATA_DELETION,
+            user_id=current_user.user_id,
+            user_email=current_user.email,
+            resource_type="judge_cache",
+            resource_id=str(judge_id),
+            ip_address=get_client_ip(request),
+        )
 
         logger.info(f"Deleted judge data for ID {judge_id} (user: {current_user.user_id})")
         return {

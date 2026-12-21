@@ -210,9 +210,10 @@ class TestIndexing:
                 page_starts=[(0, 1)],
             )
 
-        stored = chroma_db.collection.get(include=["documents", "metadatas"])
-        assert count == len(stored["ids"])
-        for text, meta in zip(stored["documents"], stored["metadatas"], strict=True):
+        stored = await chroma_db.get_document_chunks("agr", {"user_id": "user-1"}, limit=1000)
+        assert count == len(stored)
+        for chunk in stored:
+            text, meta = chunk["text"], chunk["metadata"]
             assert AGREEMENT[meta["char_start"] : meta["char_end"]] == text
             assert meta["page_start"] == 1 and meta["chunker"] == "structured-v1"
             assert "Acme Corp." in meta["doc_context"]

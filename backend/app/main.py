@@ -132,10 +132,14 @@ def multi_process_requirements() -> list[str]:
     from app.database import IS_POSTGRES
 
     missing: list[str] = []
+    if settings.hosted_account_storage_bytes or settings.hosted_account_active_jobs:
+        missing.append("hosted storage/job admission limits require a single process")
     if not IS_POSTGRES:
         missing.append("a PostgreSQL DATABASE_URL (SQLite is single-process)")
     if not settings.redis_url:
         missing.append("REDIS_URL (sessions, revocations and rate limits are shared through Redis)")
+    if settings.vector_db == "sqlite":
+        missing.append("VECTOR_DB=sqlite requires a single process")
     if settings.vector_db == "chroma":
         missing.append(
             "a vector store that is not the embedded Chroma client (VECTOR_DB=pinecone): "
@@ -320,8 +324,6 @@ async def lifespan(app: FastAPI):
             await _docs.reconcile_index()
         except Exception as _rec_err:  # repair is best-effort
             logger.error(f"Index reconciliation failed: {_rec_err}")
-
-    app.state.index_reconcile_task = asyncio.create_task(_reconcile_index())
 
     # The Chroma vector store owns its own storage format and is NOT app-layer
     # encrypted; derived embeddings/chunks of privileged text live there. In
@@ -508,6 +510,18 @@ async def lifespan(app: FastAPI):
     except Exception as e:  # a missing column on a half-migrated DB must not block startup
         logger.error(f"Could not load legal holds: {e}")
 
+    # Start reconciliation only after schema initialization, registry migration,
+    # and startup security checks. Its synchronous registry writes must not
+    # contend with startup database transactions.
+    # SQLite registry writes are synchronous and can block the event loop
+    # while an async request holds a write transaction. Finish startup repair
+    # before admitting requests on SQLite; PostgreSQL keeps background repair.
+    if IS_SQLITE:
+        await _reconcile_index()
+        app.state.index_reconcile_task = None
+    else:
+        app.state.index_reconcile_task = asyncio.create_task(_reconcile_index())
+
     # Start the daily audit-log retention task (compress/delete old JSONL files)
     # and the daily matter-retention task.
     retention_task = asyncio.create_task(_audit_retention_loop())
@@ -517,7 +531,9 @@ async def lifespan(app: FastAPI):
 
     # Shutdown
     logger.info("Shutting down...")
-    for task in (retention_task, matter_retention_task):
+    for task in (app.state.index_reconcile_task, retention_task, matter_retention_task):
+        if task is None:
+            continue
         task.cancel()
         with suppress(asyncio.CancelledError):
             await task
