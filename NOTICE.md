@@ -111,7 +111,7 @@ universal, so it includes a few packages that install only on some platforms.
 | [pydantic-settings](https://github.com/pydantic/pydantic-settings) | 2.14.2 | MIT |
 | [pyjwt](https://github.com/jpadilla/pyjwt) | 2.15.1 | MIT |
 | [pyotp](https://github.com/pyotp/pyotp) | 2.9.0 | MIT License |
-| [pypdf](https://github.com/py-pdf/pypdf) | 6.21.4 | BSD-3-Clause |
+| [pypdf](https://github.com/py-pdf/pypdf) | 7.2.0 | BSD-3-Clause |
 | [pypdfium2](https://github.com/pypdfium2-team/pypdfium2) | 5.11.0 | BSD-3-Clause, Apache-2.0, dependency licenses |
 | [pytesseract](https://github.com/madmaze/pytesseract) | 0.3.10 | Apache License 2.0 |
 | [python-dateutil](https://github.com/dateutil/dateutil) | 2.9.0 | Dual License |

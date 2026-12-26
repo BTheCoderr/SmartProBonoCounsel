@@ -37,10 +37,9 @@ pyasn1>=0.6.5
 filelock>=4.3.0
 
 # Document processing
-# 6.21.4 clears the 2026 pypdf advisory batches (CVE-2026-119203..119209,
-# pip-audit clean on 2026-11-01); only PdfReader/page text extraction is used,
-# unchanged across 4.x -> 6.x
-pypdf==6.21.4
+# 7.2.0 is the audit-reported fix for CVE-2026-150312.
+# Confirmed the PdfReader text-extraction path with the upgraded package.
+pypdf==7.2.0
 pdfplumber==0.11.10
 python-docx==1.1.0
 # PDF rendering: chat export to PDF and the DOCX/text -> PDF conversion behind
