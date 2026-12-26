@@ -36,4 +36,6 @@ Test authenticated search and keyword retrieval, shared matter permissions, revo
 
 Do not switch production until full application regression and backup/restore validation pass. Never restore the old vector store independently of the matching application database and documents after writes resume. For rollback, stop writers and restore the entire consistent pre-cutover snapshot; reconcile any post-cutover changes before reopening service. Legacy vectors are not automatically synchronized after cutover.
 
-The original Docker/Compose defaults, committed requirements and legacy test fixtures still require changes and review. A successful isolated migration or dependency audit is not a release approval.
+SQLite is now the candidate's default local backend; its committed hashed requirements and generated NOTICE, Chroma-free audit, adapter tests, isolated real-Chroma fixture migration, and production backup/restore drill passed CI on `d76140a4ddda98609f47a058186b9077a9324438`. A real existing installation cutover/rollback has not been exercised; validate a complete snapshot on the target host before switching. A successful CI run is not release approval.
+
+New SQLite vector databases are created with owner-only file permissions on POSIX, including migration output. Existing databases are not chmodded automatically. With all writers stopped, verify owner-only permissions on existing database and sidecar files and restrict the parent directory to the service account; use encrypted storage. Do not apply recursive permission changes to unrelated files.

@@ -1,5 +1,7 @@
 """Real file-backed storage tests; run without Chroma or provider credentials."""
+import os
 import sqlite3
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -34,6 +36,18 @@ class SQLiteVectorIndexTests(unittest.TestCase):
             chunk("b", "bob", "doc-b", [1, 0]),
             chunk("shared", "bob", "doc-shared", [0, 1], "matter-1"),
         ])
+
+    @unittest.skipUnless(os.name == "posix", "POSIX file mode semantics")
+    def test_new_store_is_owner_only_with_permissive_umask(self):
+        path = Path(self.temp.name) / "private.sqlite3"
+        old_umask = os.umask(0o022)
+        try:
+            store = SQLiteVectorIndex(path)
+            store.add("model-a", [chunk("private", "alice", "doc", [1, 0])])
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            self.assertEqual(SQLiteVectorIndex(path).count("model-a"), 1)
+        finally:
+            os.umask(old_umask)
 
     def test_scoped_cosine_and_rank(self):
         result = self.store.search("model-a", [1, 0], {
