@@ -21,10 +21,15 @@ def manifest(root):
 
 
 def run_migration(source, destination):
+    env = os.environ.copy()
+    # Direct script execution puts scripts/, not backend/, on sys.path.
+    # Mirror the documented migration environment in the child process.
+    backend = str(SCRIPT.parent.parent / "backend")
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, [backend, env.get("PYTHONPATH")]))
     return subprocess.run(
         [sys.executable, str(SCRIPT), "--source-backup", str(source),
          "--destination", str(destination)],
-        capture_output=True, text=True, env=os.environ.copy(), check=False,
+        capture_output=True, text=True, env=env, check=False,
     )
 
 
