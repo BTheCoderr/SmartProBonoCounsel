@@ -27,13 +27,21 @@ def digest(record):
     ).hexdigest()
 
 
+def checked_destination(path: Path) -> Path:
+    # Resolve the parent only. Resolving a dangling final symlink would
+    # silently redirect publication to an unrelated file.
+    path = path.parent.resolve(strict=True) / path.name
+    if not path.parent.is_dir():
+        raise ValueError("Destination parent must be a directory")
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        if os.path.lexists(str(path) + suffix):
+            raise FileExistsError("Destination or SQLite sidecar already exists")
+    return path
+
+
 def migrate(client, destination: Path):
     """Copy every collection, validating each record against destination."""
-    destination = destination.resolve()
-    if destination.exists():
-        raise FileExistsError("Destination must not exist")
-    if not destination.parent.is_dir():
-        raise ValueError("Destination parent must already exist")
+    destination = checked_destination(destination)
     report = {}
     with tempfile.TemporaryDirectory(prefix=".vector-migrate-", dir=destination.parent) as tmp:
         staged = Path(tmp) / "vectors.sqlite3"
@@ -78,6 +86,7 @@ def migrate(client, destination: Path):
             db.execute("PRAGMA journal_mode=DELETE")
         # Atomic publication, refusing overwrite even if another process creates
         # the destination while migration is running. Same filesystem by design.
+        checked_destination(destination)
         os.link(staged, destination)
     return report
 
@@ -88,13 +97,16 @@ def main():
     parser.add_argument("--destination", type=Path, required=True)
     args = parser.parse_args()
     source = args.source_backup.resolve(strict=True)
-    destination = args.destination.resolve()
+    try:
+        destination = checked_destination(args.destination)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
     if source in destination.parents or source == destination:
         parser.error("Destination must be outside the source backup")
     if not (source / "chroma.sqlite3").is_file():
         parser.error("Source must be an existing Chroma backup")
-    if destination.exists():
-        parser.error("Destination must not exist")
+    if any(entry.is_symlink() for entry in source.rglob("*")):
+        parser.error("Source backup must not contain symbolic links")
     import chromadb
     from chromadb.config import Settings
 

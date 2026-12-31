@@ -28,6 +28,58 @@ def run_migration(source, destination):
     )
 
 
+class PublicationTests(unittest.TestCase):
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("migration", SCRIPT)
+        self.migration = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.migration)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.destination = self.root / "vectors.sqlite3"
+
+    def test_dangling_link_cannot_redirect_publication(self):
+        target = self.root / "unexpected"
+        self.destination.symlink_to(target)
+        with self.assertRaises(FileExistsError):
+            self.migration.migrate(None, self.destination)
+        self.assertFalse(target.exists())
+        self.assertTrue(self.destination.is_symlink())
+
+    def test_stale_sidecars_are_preserved(self):
+        for suffix in ("-wal", "-shm", "-journal"):
+            with self.subTest(suffix=suffix):
+                sidecar = Path(str(self.destination) + suffix)
+                sidecar.write_bytes(b"previous database")
+                with self.assertRaises(FileExistsError):
+                    self.migration.migrate(None, self.destination)
+                self.assertEqual(sidecar.read_bytes(), b"previous database")
+                self.assertFalse(self.destination.exists())
+                sidecar.unlink()
+
+    def test_late_sidecar_aborts_publication_and_cleans_staging(self):
+        sidecar = Path(str(self.destination) + "-wal")
+
+        class Client:
+            def list_collections(self):
+                sidecar.touch()
+                return []
+
+        with self.assertRaises(FileExistsError):
+            self.migration.migrate(Client(), self.destination)
+        self.assertEqual(list(self.root.iterdir()), [sidecar])
+
+    def test_backup_link_rejected_before_opening_chroma(self):
+        source = self.root / "legacy"
+        source.mkdir()
+        (source / "chroma.sqlite3").touch()
+        (source / "segment").symlink_to(self.root / "outside")
+        result = run_migration(source, self.destination)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("must not contain symbolic links", result.stderr)
+        self.assertFalse(self.destination.exists())
+
+
 @unittest.skipUnless(importlib.util.find_spec('chromadb'), 'Legacy migration environment only')
 class MigrationTests(unittest.TestCase):
     def test_real_chroma_backup_roundtrip_and_no_overwrite(self):

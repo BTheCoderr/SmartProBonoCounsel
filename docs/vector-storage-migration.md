@@ -19,7 +19,7 @@ PYTHONPATH=backend python scripts/migrate_chroma_to_sqlite.py \
   --destination /absolute/path/to/new-vectors.sqlite3
 ```
 
-The destination must not exist; the parent must already exist. The tool creates a second temporary copy of the backup before opening Chroma, migrates all nonempty collections, rebuilds the lexical index, verifies each record and collection count, checks SQLite integrity, and publishes the staged file without overwriting an existing destination. Empty collection dimensions are not available from records; an empty collection is initialized on its first write in the target.
+Use a backup with no symbolic links inside it. Choose a new filename in an existing private directory. The migration rejects existing destination entries, including dangling links, and SQLite sidecars (`-wal`, `-shm`, `-journal`). If you find sidecars, preserve them for recovery and choose a fresh path. Keep all other writers stopped throughout migration. The tool creates a second temporary copy of the backup before opening Chroma, migrates all nonempty collections, rebuilds the lexical index, verifies each record and collection count, checks SQLite integrity, and publishes the staged file without overwriting an existing destination. Empty collection dimensions are not available from records; an empty collection is initialized on its first write in the target.
 
 If anything fails, leave the original untouched. Do not automatically reindex or delete the legacy data. Record the reported collection counts and compare the expected corpus.
 
