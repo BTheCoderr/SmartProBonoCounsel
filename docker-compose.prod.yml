@@ -1,12 +1,11 @@
 # Production Docker Compose for Hetzner/VPS Deployment
-# Usage: docker compose -f docker-compose.prod.yml up -d
+# Usage: docker compose -f docker-compose.prod.yml up -d --build
 #
 # Image source: the backend (and the one-shot frontend-build step, which copies
-# the SPA out of the same image) run CASECITE_IMAGE:CASECITE_TAG. With the
-# defaults that is the image CI publishes to GHCR, so `pull` + `up -d` deploys
-# and `CASECITE_TAG=<sha> ... up -d` rolls back to any earlier build. To build
-# from source instead: `docker compose -f docker-compose.prod.yml up -d --build`
-# (the local build is tagged with the same name).
+# the SPA out of the same image) run CASECITE_IMAGE:CASECITE_TAG.
+# Defaults select a local Counsel build, not an upstream registry image.
+# Build from the reviewed source with --build. For a verified published image,
+# explicitly set CASECITE_IMAGE and CASECITE_TAG before pulling.
 #
 # Encryption at rest: client text lives in THREE named volumes, not one —
 # rag_data (uploads, vector index, audit logs), postgres_data (chat history,
@@ -34,8 +33,9 @@ services:
     environment:
       - DOMAIN=${DOMAIN:-localhost}
     healthcheck:
-      # Caddy's admin endpoint (localhost:2019) answers once config is loaded
-      test: ["CMD", "wget", "-q", "--spider", "http://localhost:2019/config/"]
+      # The admin listener uses IPv4 loopback; Alpine wget can resolve localhost
+      # to ::1 instead. Use a GET and discard the configuration body.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -101,7 +101,7 @@ services:
 
   # Backend API
   backend:
-    image: ${CASECITE_IMAGE:-ghcr.io/thomasunise/casecite}:${CASECITE_TAG:-latest}
+    image: ${CASECITE_IMAGE:-smartprobonocounsel}:${CASECITE_TAG:-local}
     build:
       context: .
       dockerfile: Dockerfile
@@ -119,8 +119,8 @@ services:
       # casecite_network below, so default to the in-network no-TLS mode. If you
       # point DATABASE_URL at a managed/external database, set DB_SSL=require.
       - DB_SSL=${DB_SSL:-internal}
-      - VECTOR_DB=chroma
-      - CHROMA_PERSIST_DIR=/app/data/chroma
+      - VECTOR_DB=sqlite
+      - SQLITE_VECTOR_PATH=/app/data/vectors.sqlite3
       - UPLOAD_DIR=/app/data/uploads
       - CORS_ORIGINS=${CORS_ORIGINS:-https://${DOMAIN:-localhost}}
       # Defaults to DOMAIN; set ALLOWED_HOSTS in .env to serve extra hostnames
@@ -169,7 +169,7 @@ services:
   # deploys without a local source checkout and a rollback tag rolls the
   # frontend back with it.
   frontend-build:
-    image: ${CASECITE_IMAGE:-ghcr.io/thomasunise/casecite}:${CASECITE_TAG:-latest}
+    image: ${CASECITE_IMAGE:-smartprobonocounsel}:${CASECITE_TAG:-local}
     build:
       context: .
       dockerfile: Dockerfile

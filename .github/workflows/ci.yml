@@ -4,7 +4,9 @@ name: CI/CD Pipeline
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, integration/groq-courtlistener]
+  push:
+    branches: [fix/local-vector-storage]
   workflow_dispatch:
 
 # Review-only CI: no registry login, image push, release creation or deployment.
@@ -30,6 +32,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
+          persist-credentials: false
           # gitleaks scans the full pushed commit range; a shallow clone makes
           # git fail to resolve the range and the scan errors out.
           fetch-depth: 0
@@ -90,27 +93,7 @@ jobs:
       - name: Run pip-audit
         run: |
           cd backend
-          # ChromaDB *server* advisories, not exploitable here: the app only ever
-          # constructs chromadb.PersistentClient (services/vectordb.py) and never
-          # runs the Chroma HTTP server, so its auth/RBAC/endpoint layers are
-          # not reachable. No fixed release exists (1.5.9 is latest); drop each
-          # ignore once one ships.
-          #   PYSEC-2026-311   pre-auth code injection in the server API
-          #   PYSEC-2026-3813  (CVE-2026-45830) cross-tenant read/write via the server API
-          #   PYSEC-2026-3815  (CVE-2026-45831) SimpleRBACAuthorizationProvider ignores tenant scope
-          #   PYSEC-2026-3814  (CVE-2026-45833) code injection via /api/v2/.../collections/{id}
-          # pip-audit reports these under the PYSEC ids, so both spellings are
-          # listed. The audit runs against requirements.lock — the exact,
-          # hash-pinned set the Docker image installs — not the looser
-          # requirements.txt.
-          pip-audit -r requirements.lock --require-hashes --disable-pip \
-            --ignore-vuln PYSEC-2026-311 \
-            --ignore-vuln PYSEC-2026-3813 \
-            --ignore-vuln PYSEC-2026-3814 \
-            --ignore-vuln PYSEC-2026-3815 \
-            --ignore-vuln CVE-2026-45830 \
-            --ignore-vuln CVE-2026-45831 \
-            --ignore-vuln CVE-2026-45833
+          pip-audit -r requirements.lock --require-hashes --disable-pip
 
       - name: Upload security reports
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
@@ -130,6 +113,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
@@ -139,6 +124,72 @@ jobs:
       - name: Install dependencies
         run: |
           pip install $(grep -E '^(ruff|mypy)==' backend/requirements-dev.txt)
+
+      - name: Validate production setup and iMac Compose configuration
+        run: |
+          python3 -m unittest discover -s scripts -p test_production_setup.py
+          bash -n scripts/prepare_imac_beta.sh
+          tmp="$(mktemp -d)"
+          test ! -e .env
+          trap 'rm -rf "$tmp"; rm -f .env' EXIT
+          python3 scripts/setup_production.py --create-env --domain counsel.example.com --disk-encrypted --env-file "$tmp/test.env"
+          python3 scripts/setup_production.py --validate --env-file "$tmp/test.env"
+          cp "$tmp/test.env" .env
+          docker compose --env-file "$tmp/test.env" -p smartprobonocounsel -f docker-compose.prod.yml -f docker-compose.imac.yml config --format json | python3 -c '
+          import json, sys
+          s = json.load(sys.stdin)["services"]
+          p = s["caddy"]["ports"]
+          assert len(p) == 1 and p[0]["host_ip"] == "127.0.0.1" and str(p[0]["published"]) == "8080" and p[0]["target"] == 80
+          assert all(not v.get("ports") for k,v in s.items() if k != "caddy")
+          assert s["backend"]["image"] == s["frontend-build"]["image"] == "smartprobonocounsel:local"
+          assert s["postgres"]["environment"]["APP_DB_USER"] != s["postgres"]["environment"]["POSTGRES_USER"]
+          print("iMac Compose configuration verified")
+          '
+
+      - name: Exercise read-only iMac preflight with simulated host checks
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          test ! -e .env
+          trap 'rm -rf "$tmp"; rm -f .env' EXIT
+          python3 scripts/setup_production.py --create-env --domain counsel.example.com --disk-encrypted --env-file "$tmp/test.env"
+          cp "$tmp/test.env" .env
+          export REAL_DOCKER="$(command -v docker)"
+          mkdir "$tmp/bin"
+          printf '%s\n' '#!/bin/bash' 'echo "${MOCK_OS:-Darwin}"' > "$tmp/bin/uname"
+          printf '%s\n' '#!/bin/bash' 'echo "FileVault is ${MOCK_VAULT:-On}."' > "$tmp/bin/fdesetup"
+          printf '%s\n' '#!/bin/bash' 'exit "${MOCK_PORT:-1}"' > "$tmp/bin/lsof"
+          cat > "$tmp/bin/docker" <<'SH'
+          #!/bin/bash
+          case "$*" in
+            info) exit "${MOCK_ENGINE:-0}" ;;
+            "compose -p smartprobonocounsel -f docker-compose.prod.yml -f docker-compose.imac.yml config --quiet"|"compose -p smartprobonocounsel -f docker-compose.prod.yml -f docker-compose.imac.yml config --format json") exec "$REAL_DOCKER" "$@" ;;
+            "volume ls --format {{.Name}}"|"network ls --format {{.Name}}") exit 0 ;;
+            *) echo "Unexpected Docker operation" >&2; exit 99 ;;
+          esac
+          SH
+          chmod +x "$tmp/bin/"*
+          export PATH="$tmp/bin:$PATH"
+          bash scripts/prepare_imac_beta.sh
+          reject() {
+            local expected="$1"
+            shift
+            if "$@" > "$tmp/rejected.log" 2>&1; then
+              echo "Preflight unexpectedly accepted invalid host" >&2
+              exit 1
+            fi
+            grep -Fq "$expected" "$tmp/rejected.log"
+          }
+          reject "Run on the intended macOS host." env MOCK_OS=Linux bash scripts/prepare_imac_beta.sh
+          reject "FileVault not confirmed enabled." env MOCK_VAULT=Off bash scripts/prepare_imac_beta.sh
+          reject "Docker engine unavailable." env MOCK_ENGINE=1 bash scripts/prepare_imac_beta.sh
+          reject "Port 8080 already in use" env MOCK_PORT=0 bash scripts/prepare_imac_beta.sh
+          reject "Preflight only; no apply mode." bash scripts/prepare_imac_beta.sh --apply
+          cmp .env "$tmp/test.env"
+          echo "Simulated host preflight passed; physical macOS acceptance remains required."
+
+      - name: Test distribution evidence collector
+        run: python3 -m unittest discover -s scripts -p test_collect_python_license_evidence.py
 
       - name: Run Ruff (Linter)
         run: |
@@ -247,6 +298,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
@@ -286,9 +339,9 @@ jobs:
           OPENAI_API_KEY: sk-test-ci-dummy-key-not-real
         run: |
           cd backend
-          # Coverage floor: 50% (measured 58.6% with branch coverage on
-          # 2026-10-04). Ratchet this number UP as coverage grows — never down.
-          python -m pytest tests/ -v --cov=app --cov-branch --cov-report=xml --cov-report=html --cov-report=term-missing --cov-fail-under=50
+          # Coverage floor: 74% (measured 74.17% with branch coverage on
+          # 2026-12-12). Ratchet this number UP as coverage grows — never down.
+          python -m pytest tests/ -v --cov=app --cov-branch --cov-report=xml --cov-report=html --cov-report=term-missing --cov-fail-under=74
 
       - name: Coverage summary
         if: always()
@@ -316,6 +369,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4
@@ -352,6 +407,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4
@@ -404,6 +461,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4
@@ -483,6 +542,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
@@ -601,6 +662,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
@@ -655,15 +718,19 @@ jobs:
       EMBEDDING_MODEL: hash-768
       EMBEDDING_DIMENSIONS: "768"
       UPLOAD_DIR: ${{ github.workspace }}/.journeys/data/uploads
-      CHROMA_PERSIST_DIR: ${{ github.workspace }}/.journeys/data/chroma
+      SQLITE_VECTOR_PATH: ${{ github.workspace }}/.journeys/data/vectors.sqlite3
       DATABASE_URL: sqlite+aiosqlite:///${{ github.workspace }}/.journeys/data/casecite.db
       CORS_ORIGINS: http://localhost:3000
+      COUNSEL_CASE_ARCHIVE_PATH: ${{ github.workspace }}/.journeys/data/synthetic-cases.sqlite
+      COUNSEL_CASE_ARCHIVE_CORPUS: cap-ri-reviewed-ci-synthetic-memo
       JOURNEYS: "1"
       JOURNEYS_BACKEND_URL: http://localhost:8000
 
     steps:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
@@ -689,7 +756,24 @@ jobs:
         run: |
           cd backend && pip install -r requirements.lock && cd ..
           cd frontend && npm ci && npx playwright install --with-deps chromium && cd ..
-          mkdir -p "$UPLOAD_DIR" "$CHROMA_PERSIST_DIR"
+          mkdir -p "$UPLOAD_DIR" "$(dirname "$SQLITE_VECTOR_PATH")"
+
+      - name: Provision isolated synthetic historical archive
+        run: |
+          cd backend
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          from app.services.legal_sources.case_archive import ingest, normalize_ri_opinions
+          fixture = {"id":123,"jurisdiction":{"slug":"ri"},"name_abbreviation":"Synthetic test only",
+              "court":{"name":"Synthetic test court"},"decision_date":"2000-01-01",
+              "citations":[{"cite":"SYNTHETIC FIXTURE"}],
+              "casebody":{"data":{"opinions":[{"type":"majority","text":"The synthetic orchid agreement requires thirty days notice."}]}}}
+          rows = normalize_ri_opinions(fixture)
+          for row in rows:
+              row["corpus"] = os.environ["COUNSEL_CASE_ARCHIVE_CORPUS"]
+          assert ingest(Path(os.environ["COUNSEL_CASE_ARCHIVE_PATH"]), rows)["inserted"] == 1
+          PY
 
       - name: Start the mock provider and the backend
         run: |
@@ -708,9 +792,27 @@ jobs:
           cd frontend
           npx playwright test --project=journeys --reporter=html
 
+      - name: Upload Counsel desktop and mobile preview evidence
+        if: success()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: counsel-browser-screenshots
+          path: frontend/test-results/**/0?-*.png
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Backend log on failure
         if: failure()
         run: tail -n 200 .journeys/backend.log .journeys/mock-llm.log
+
+      - name: Upload journey backend diagnostics
+        if: failure()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4  # v4
+        with:
+          name: journey-backend-diagnostics
+          path: .journeys/backend.log
+          retention-days: 7
+          include-hidden-files: true
 
       - name: Upload Playwright report
         if: always()
@@ -756,7 +858,7 @@ jobs:
       # The data directory the app writes (uploads, audit logs, key stores,
       # sessions) is UPLOAD_DIR's parent; the scripts archive and restore it.
       UPLOAD_DIR: ${{ github.workspace }}/.drill/data/uploads
-      CHROMA_PERSIST_DIR: ${{ github.workspace }}/.drill/data/chroma
+      SQLITE_VECTOR_PATH: ${{ github.workspace }}/.drill/data/vectors.sqlite3
       # backup_database.sh / restore_database.sh in direct mode
       BACKUP_MODE: direct
       BACKUP_ALLOW_UNENCRYPTED: "true"
@@ -794,6 +896,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
@@ -864,6 +968,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
@@ -942,19 +1048,99 @@ jobs:
           docker exec counsel-ci-app curl -fsS http://localhost/health
           docker exec counsel-ci-app curl -fsS http://localhost/ -o /dev/null
           docker exec counsel-ci-app curl -fsS http://localhost/addin/ -o /dev/null
+          for path in /docs /docs/oauth2-redirect /redoc /openapi.json; do
+            test "$(docker exec counsel-ci-app curl -sS -o /dev/null -w '%{http_code}' "http://localhost$path")" = 404
+          done
           test "$(docker exec counsel-ci-app printenv SOURCE_COMMIT)" = "$EXPECTED_SOURCE"
           docker exec counsel-ci-db psql -U test -d casecite_test -Atc 'SELECT version_num FROM alembic_version' | grep -E '.+'
           docker exec counsel-ci-app sh -ec 'test -s /app/LICENSE; test -s /app/NOTICE.md; for dir in frontend word-addin; do test -n "$(find /app/third-party-licenses/$dir -type f -print -quit)"; done'
+          docker exec -i -u appuser counsel-ci-app python - <<'PY'
+          import asyncio
+          from app.services.vectordb import SQLiteDB, get_vector_db
+
+          async def main():
+              db = get_vector_db()
+              assert isinstance(db, SQLiteDB)
+              await db.add_documents([{
+                  "id": "ci-persistence-chunk", "document_id": "ci-persistence-doc",
+                  "user_id": "ci-owner", "text": "Synthetic persistence evidence",
+                  "embedding": [1.0, 0.0],
+              }])
+              assert await db.has_document("ci-persistence-doc")
+
+          asyncio.run(main())
+          PY
           docker restart counsel-ci-app
           wait_healthy
           docker exec counsel-ci-app curl -fsS http://localhost/health
+          docker exec -i -u appuser counsel-ci-app python - <<'PY'
+          import asyncio
+          from app.services.vectordb import SQLiteDB, get_vector_db
+
+          async def main():
+              db = get_vector_db()
+              assert isinstance(db, SQLiteDB)
+              owner = {"user_id": "ci-owner"}
+              outsider = {"user_id": "ci-outsider"}
+              assert await db.has_document("ci-persistence-doc")
+              assert [hit["id"] for hit in await db.search([1.0, 0.0], filter=owner)] == ["ci-persistence-chunk"]
+              assert await db.search([1.0, 0.0], filter=outsider) == []
+              assert [hit["id"] for hit in await db.keyword_search("persistence", 10, owner)] == ["ci-persistence-chunk"]
+              assert await db.keyword_search("persistence", 10, outsider) == []
+              assert await db.delete_by_document("ci-persistence-doc")
+              assert not await db.has_document("ci-persistence-doc")
+
+          asyncio.run(main())
+          PY
+
+          # Collect before the EXIT trap removes the running container.
+          mkdir -p distribution-evidence
+          docker cp counsel-ci-app:/app/LICENSE distribution-evidence/LICENSE
+          docker cp counsel-ci-app:/app/NOTICE.md distribution-evidence/NOTICE.md
+          docker cp counsel-ci-app:/app/third-party-licenses distribution-evidence/third-party-licenses
+          docker exec counsel-ci-app dpkg-query -W > distribution-evidence/debian-packages.txt
+          docker exec counsel-ci-app dpkg-query -W -f='${binary:Package}\t${Version}\t${Architecture}\t${source:Package}\t${source:Version}\n' > distribution-evidence/debian-source-packages.tsv
+          docker exec counsel-ci-app tar -C /usr/share -czf - common-licenses > distribution-evidence/debian-common-licenses.tar.gz
+          docker exec counsel-ci-app sh -ec 'find /usr/share/doc -name copyright -print0 | tar --null -T - -czf -' > distribution-evidence/debian-copyright.tar.gz
+          docker exec counsel-ci-app python -c 'import importlib.metadata as m, json; print(json.dumps(sorted([{"name": d.metadata.get("Name", ""), "version": d.version, "license": d.metadata.get("License"), "license_expression": d.metadata.get("License-Expression"), "license_files": d.metadata.get_all("License-File") or []} for d in m.distributions()], key=lambda p: p["name"].lower()), indent=2))' > distribution-evidence/python-packages.json
+          docker exec -i -u appuser counsel-ci-app python - < scripts/collect_python_license_evidence.py > distribution-evidence/python-license-notices.tar.gz
+          docker exec counsel-ci-app find /opt/tiktoken -type f -exec sha256sum '{}' + > distribution-evidence/tokenizer-sha256.txt
+          docker exec counsel-ci-app printenv SOURCE_COMMIT > distribution-evidence/source-commit.txt
+          test -s distribution-evidence/debian-copyright.tar.gz
+          test -s distribution-evidence/python-packages.json
+          test -s distribution-evidence/debian-source-packages.tsv
+          tar -tzf distribution-evidence/debian-common-licenses.tar.gz > /dev/null
+          python3 - <<'PY'
+          import hashlib, json, tarfile
+          from collections import Counter
+          with open("distribution-evidence/python-packages.json") as inventory:
+              expected = Counter((p["name"], p["version"]) for p in json.load(inventory))
+          with tarfile.open("distribution-evidence/python-license-notices.tar.gz") as archive:
+              manifest = json.load(archive.extractfile("manifest.json"))
+              assert Counter((p["name"], p["version"]) for p in manifest) == expected
+              notices = [n for p in manifest for n in p["notice_files"]]
+              assert notices, "No installed Python notice files collected"
+              for notice in notices:
+                  assert hashlib.sha256(archive.extractfile(notice["archive_path"]).read()).hexdigest() == notice["sha256"]
+          PY
+          test -s distribution-evidence/tokenizer-sha256.txt
+
+      - name: Upload distribution review evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: distribution-license-evidence
+          path: distribution-evidence/
+          if-no-files-found: error
+          retention-days: 14
 
       # Trivy on hosted runners cannot read images from the container store
       # (containerd socket permission denied) — scan an exported tarball instead.
       # Saved by the first tag metadata-action produced: on a pull request the
       # `sha` tag is the PR head commit, not github.sha (the merge commit).
       - name: Export image for scanning
-        run: docker save -o /tmp/image.tar "${{ fromJSON(steps.meta.outputs.json).tags[0] }}"
+        env:
+          SCAN_IMAGE: ${{ fromJSON(steps.meta.outputs.json).tags[0] }}
+        run: docker save -o /tmp/image.tar "$SCAN_IMAGE"
 
       - name: Run Trivy vulnerability scanner (blocking)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0

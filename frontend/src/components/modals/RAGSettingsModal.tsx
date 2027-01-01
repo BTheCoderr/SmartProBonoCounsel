@@ -19,6 +19,7 @@ import { UsersTab } from './rag-settings/UsersTab';
 import { SourcesTab } from './rag-settings/SourcesTab';
 import { SecurityTab } from './rag-settings/SecurityTab';
 import { AuditTab } from './rag-settings/AuditTab';
+import { UsageTab } from './rag-settings/UsageTab';
 
 const TAB_LABELS: Record<string, string> = { api: 'API Keys', audit: 'Audit Log' };
 
@@ -123,7 +124,7 @@ export const RAGSettingsModal = ({ isOpen, onClose, settings, onSave }: RAGSetti
         </div>
 
         <div className={s.tabBar}>
-          {(['api', 'security', 'retrieval', 'embedding', 'generation', 'prompts', 'advanced', ...(isAdmin ? ['sources', 'users', 'audit', 'branding'] : [])] as const).map(tab => (
+          {(['api', 'usage', 'security', 'retrieval', 'embedding', 'generation', 'prompts', 'advanced', ...(isAdmin ? ['sources', 'users', 'audit', 'branding'] : [])] as const).map(tab => (
             <button key={tab} className={`tab-btn ${activeTab === tab ? 'active' : ''}`} onClick={() => setActiveTab(tab)}>
               {TAB_LABELS[tab] ?? tab.charAt(0).toUpperCase() + tab.slice(1)}
             </button>
@@ -134,6 +135,7 @@ export const RAGSettingsModal = ({ isOpen, onClose, settings, onSave }: RAGSetti
           {activeTab === 'api' && (
             <APIKeysTab local={local} setLocal={setLocal} showKeys={showKeys} setShowKeys={setShowKeys} apiKeys={apiKeys} setApiKeys={setApiKeys} serverKeyStatus={serverKeyStatus} maskedKeys={maskedKeys} keyStatusError={keyStatusError} refreshKeyStatus={refreshKeyStatus} styles={s} />
           )}
+          {activeTab === 'usage' && <UsageTab styles={s} />}
           {activeTab === 'security' && (
             <SecurityTab styles={s} />
           )}
@@ -171,11 +173,11 @@ export const RAGSettingsModal = ({ isOpen, onClose, settings, onSave }: RAGSetti
               product. Forks should point this at their own repository. */}
           <a
             className={s.helpText}
-            href="https://github.com/thomasunise/casecite"
+            href="https://github.com/BTheCoderr/SmartProBonoCounsel"
             target="_blank"
             rel="noopener noreferrer"
           >
-            CaseCite source code (Apache-2.0)
+            Counsel source code (Apache-2.0)
           </a>
           {!serverSettingsLoaded && (
             <span className={s.helpText} role="status">

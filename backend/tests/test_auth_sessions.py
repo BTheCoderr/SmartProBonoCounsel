@@ -358,6 +358,24 @@ class TestRequireMfa:
             assert client.get("/api/v1/auth/mfa/status", headers=headers).status_code == 200
             assert client.post("/api/v1/auth/mfa/setup", headers=headers).status_code == 200
 
+    @pytest.mark.parametrize("role,required", [("admin", True), ("attorney", False)])
+    def test_admin_only_policy(self, client, users, role, required):
+        _uid, email = users.create(roles=[role])
+        forced = settings.model_copy(update={"require_mfa": False, "require_admin_mfa": True})
+        with patch("app.services.auth.settings", forced):
+            login = _login(client, email)
+            assert login.status_code == 200, login.text
+            assert login.json()["user"]["mfa_enrollment_required"] is required
+            headers = _bearer(login)
+            me = client.get("/api/v1/auth/me", headers=headers)
+            assert me.status_code == 200, me.text
+            assert me.json()["mfa_enrollment_required"] is required
+            result = client.get("/api/v1/auth/sessions", headers=headers)
+            assert result.status_code == (403 if required else 200)
+            if required:
+                assert result.json()["code"] == "mfa_enrollment_required"
+                assert client.get("/api/v1/auth/mfa/status", headers=headers).status_code == 200
+
     def test_off_by_default(self, client, users):
         _uid, email = users.create()
         login = _login(client, email)
@@ -542,7 +560,70 @@ class TestVerifyTotpOnce:
         assert mfa_service.verify_totp_once("u-once-4", secret, code) is True
 
 
+class TestResetTokenStorage:
+    def test_dev_token_is_single_use(self):
+        from app.services.auth import PasswordResetService
+
+        service = PasswordResetService()
+        with (
+            patch("app.services.auth.settings", settings.model_copy(update={"debug": True})),
+            patch("app.services.auth.get_redis", return_value=None),
+        ):
+            token = service.generate_reset_token("user@example.test")
+            assert service.verify_reset_token(token) == "user@example.test"
+            assert service.consume_reset_token(token) == "user@example.test"
+            assert service.consume_reset_token(token) is None
+
+    @pytest.mark.parametrize("outage", ["missing", "error"])
+    def test_production_reset_storage_fails_closed(self, outage):
+        from fastapi import HTTPException
+
+        from app.redis_utils import RedisError
+        from app.services.auth import PasswordResetService
+
+        service = PasswordResetService()
+        redis = MagicMock()
+        for method in ("setex", "get", "getdel"):
+            getattr(redis, method).side_effect = RedisError("offline")
+        with (
+            patch("app.services.auth.settings", settings.model_copy(update={"debug": False})),
+            patch(
+                "app.services.auth.require_redis",
+                return_value=None if outage == "missing" else redis,
+            ),
+        ):
+            for op in (
+                service.generate_reset_token,
+                service.verify_reset_token,
+                service.consume_reset_token,
+            ):
+                with pytest.raises(HTTPException) as exc:
+                    op("test")
+                assert exc.value.status_code == 503
+        assert not service._reset_tokens
+
+
 class TestPasswordResetForSsoAccounts:
+    def test_invalid_password_does_not_spend_reset_link(self, client, users):
+        _uid, email = users.create()
+        token = password_reset_service.generate_reset_token(email)
+        with patch(
+            "app.services.password_policy.validate_password",
+            return_value=["Password does not meet the policy"],
+        ):
+            invalid = client.post(
+                "/api/v1/auth/reset-password",
+                json={"token": token, "new_password": NEW_PASSWORD},
+            )
+        assert invalid.status_code == 400, invalid.text
+        assert password_reset_service.verify_reset_token(token) == email
+        valid = client.post(
+            "/api/v1/auth/reset-password",
+            json={"token": token, "new_password": NEW_PASSWORD},
+        )
+        assert valid.status_code == 200, valid.text
+        assert password_reset_service.verify_reset_token(token) is None
+
     def test_forgot_password_issues_no_token_for_sso_only_account(self, client, users):
         _uid, email = users.create(password_hash=None)
         with patch.object(password_reset_service, "generate_reset_token") as generate:
@@ -610,6 +691,90 @@ class TestRegistrationGates:
             )
         assert resp.status_code == 403
 
+    def test_independent_registrations_cannot_read_each_others_documents(self, client, users):
+        from app.routers.auth import user_from_row
+        from app.services.documents import document_service
+
+        from tests.helpers import register_document
+
+        users.create(roles=["admin"])
+        opened = settings.model_copy(update={"debug": False, "allow_registration": True})
+        accounts = []
+        with patch("app.routers.auth.settings", opened):
+            for domain in ("example.com", "example.org"):
+                client.cookies.clear()
+                email = f"signup-{uuid.uuid4().hex}@{domain}"
+                resp = client.post(
+                    "/api/v1/auth/register",
+                    json={"email": email, "name": "Public signup", "password": PASSWORD},
+                )
+                assert resp.status_code == 201, resp.text
+                user = resp.json()["user"]
+                users._created.append(user["id"])
+                assert user["roles"] == ["attorney"]
+                accounts.append((user["id"], _bearer(resp)))
+
+        client.cookies.clear()
+        owner_id, owner_headers = accounts[0]
+        _, other_headers = accounts[1]
+        owner = user_from_row(users.get(owner_id))
+        doc_id = register_document(owner, filename="fictional-private-memo.pdf")
+        try:
+            own = client.get(f"/api/v1/documents/{doc_id}", headers=owner_headers)
+            assert own.status_code == 200, own.text
+            listed = client.get("/api/v1/documents", headers=other_headers)
+            assert listed.status_code == 200, listed.text
+            assert doc_id not in {doc["id"] for doc in listed.json()["documents"]}
+            for suffix in ("", "/content", "/file"):
+                assert (
+                    client.get(f"/api/v1/documents/{doc_id}{suffix}", headers=other_headers)
+                    .status_code
+                    == 404
+                )
+            assert client.delete(
+                f"/api/v1/documents/{doc_id}", headers=other_headers
+            ).status_code == 404
+            assert client.get("/api/v1/admin/users", headers=other_headers).status_code == 403
+            assert client.get(
+                f"/api/v1/documents/{doc_id}", headers=owner_headers
+            ).status_code == 200
+        finally:
+            document_service.documents.pop(doc_id, None)
+
+    def test_signup_cookie_applies_across_independent_accounts(self, client, users):
+        users.create(roles=["admin"])
+        opened = settings.model_copy(
+            update={
+                "debug": False,
+                "allow_registration": True,
+                "hosted_browser_daily_signup_limit": 2,
+                "hosted_daily_signup_limit": 25,
+            }
+        )
+        with (
+            patch("app.routers.auth.settings", opened),
+            patch("app.services.hosted_quota.consume_daily_quota") as consume,
+        ):
+            for _ in range(2):
+                email = f"signup-browser-{uuid.uuid4().hex}@example.com"
+                resp = client.post(
+                    "/api/v1/auth/register",
+                    json={"email": email, "name": "Browser test", "password": PASSWORD},
+                )
+                assert resp.status_code == 201, resp.text
+                users._created.append(resp.json()["user"]["id"])
+                assert resp.cookies.get("counsel_signup_browser")
+                assert any(
+                    "HttpOnly" in value and "counsel_signup_browser=" in value
+                    for value in resp.headers.get_list("set-cookie")
+                )
+            assert consume.call_count == 2
+            first, second = [call.args for call in consume.call_args_list]
+            assert first == second
+            assert first[0] == "signup"
+            assert first[1]
+            assert first[2:] == (2, 25)
+
     async def test_first_account_needs_bootstrap_token_in_production(self):
         """On an empty production instance, registration fails closed without the token."""
         from app.models.schemas import RegisterRequest
@@ -667,6 +832,32 @@ class TestRevocationStore:
             cfg.microsoft_tenant_id = None
             cfg.microsoft_client_id = None
             return AuthService()
+
+    @pytest.mark.parametrize("outage", ["missing", "error"])
+    def test_production_revocation_and_refresh_fail_closed(self, tmp_path, outage):
+        from fastapi import HTTPException
+
+        from app.redis_utils import RedisError
+
+        service = self._service(tmp_path)
+        redis = MagicMock()
+        redis.exists.side_effect = RedisError("offline")
+        redis.set.side_effect = RedisError("offline")
+        with (
+            patch("app.services.auth.settings", settings.model_copy(update={"debug": False})),
+            patch(
+                "app.services.auth.require_redis",
+                return_value=None if outage == "missing" else redis,
+            ),
+        ):
+            for operation in (
+                service._is_token_revoked,
+                service._is_user_revoked,
+                service.claim_refresh_token,
+            ):
+                with pytest.raises(HTTPException) as exc:
+                    operation("not-revoked")
+                assert exc.value.status_code == 503
 
     def test_revocation_survives_restart(self, tmp_path):
         first = self._service(tmp_path)
@@ -758,7 +949,12 @@ class TestDeletedUserToken:
 
         prod_like = MagicMock(wraps=auth_module.settings)
         prod_like.debug = False
-        with patch("app.services.auth.settings", prod_like):
+        healthy_redis = MagicMock()
+        healthy_redis.exists.return_value = 0
+        with (
+            patch("app.services.auth.settings", prod_like),
+            patch("app.services.auth.require_redis", return_value=healthy_redis),
+        ):
             resp = client.get("/api/v1/auth/me", headers=headers)
         assert resp.status_code == 401
 

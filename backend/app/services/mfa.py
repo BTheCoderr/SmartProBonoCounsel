@@ -19,6 +19,7 @@ import hmac
 import secrets
 import time
 
+from app.config import settings
 from app.services.encryption import encryption_service
 from app.utils.keys import derive_subkey
 
@@ -84,8 +85,11 @@ def verify_totp_once(user_id: str, secret: str, code: str, now: float | None = N
             return bool(
                 client.set(f"mfa_totp_used:{marker}", "1", nx=True, ex=_TOTP_REUSE_TTL_SECONDS)
             )
-        except Exception:  # fall through to in-memory on any Redis error
-            pass
+        except Exception:
+            if not settings.debug:
+                return False
+    if not settings.debug:
+        return False
 
     for key, exp in list(_used_totp_codes.items()):
         if exp < current:
@@ -204,8 +208,11 @@ def consume_challenge_token(token: str, now: float | None = None) -> bool:
         try:
             # SET NX succeeds only if the nonce was never seen -> first (only) use.
             return bool(client.set(f"mfa_challenge_used:{nonce}", "1", nx=True, ex=ttl))
-        except Exception:  # fall through to in-memory on any Redis error
-            pass
+        except Exception:
+            if not settings.debug:
+                return False
+    if not settings.debug:
+        return False
 
     # In-memory fallback: prune expired, then claim the nonce if unseen.
     for n, exp in list(_consumed_challenges.items()):
@@ -218,13 +225,16 @@ def consume_challenge_token(token: str, now: float | None = None) -> bool:
 
 
 def _is_challenge_consumed(nonce: str, now: float) -> bool:
-    from app.redis_utils import get_redis
+    from app.redis_utils import require_redis
 
-    client = get_redis()
+    client = require_redis()
     if client is not None:
         try:
             return client.exists(f"mfa_challenge_used:{nonce}") == 1
         except Exception:
-            pass
+            if not settings.debug:
+                return True
+    if not settings.debug:
+        return True
     exp = _consumed_challenges.get(nonce)
     return exp is not None and exp >= now

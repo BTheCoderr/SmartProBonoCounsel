@@ -580,9 +580,9 @@ class CourtListenerService(CourtListenerClientBase):
 
         # The citation string that citing opinions are most likely to use.
         cite_term = (
-            citation
-            if self._looks_like_citation(citation)
-            else (found_citations[0] if found_citations else None)
+            found_citations[0]
+            if found_citations
+            else (citation if self._looks_like_citation(citation) else None)
         )
         name_term = case_name_short or (case_name if " v. " in case_name else None)
         try:
@@ -788,7 +788,9 @@ class CourtListenerService(CourtListenerClientBase):
         name must have every identifying word in the result's case name.
         """
         if self._looks_like_citation(query):
-            wanted = _normalize_citation(query)
+            # Extract the reporter reference from a full case citation, not the name/year.
+            match = re.search(r"\b\d+\s+[A-Za-z.]+\s*\d*[a-z]*\s+\d+\b", query)
+            wanted = _normalize_citation(match.group(0) if match else query)
             for cite in result.get("citation") or []:
                 have = _normalize_citation(str(cite))
                 if have and have == wanted:

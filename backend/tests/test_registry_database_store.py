@@ -88,7 +88,23 @@ def test_folders_round_trip(sessions):
     store.save_folders({"u1": ["/Cases", "/Cases/Smith"], "u2": []})
     assert store.load_folders() == {"u1": ["/Cases", "/Cases/Smith"], "u2": []}
     store.save_folders({"u1": ["/Cases"]})
+    assert store.load_folders() == {"u1": ["/Cases"], "u2": []}
+    store.save_folders({}, removed={"u2"})
     assert store.load_folders() == {"u1": ["/Cases"]}
+
+
+def test_independent_registry_writes_preserve_other_owners(sessions):
+    first = DatabaseRegistryStore(sessions)
+    second = DatabaseRegistryStore(sessions)
+    assert first.load_folders() == second.load_folders() == {}
+    first.save_folders({"alice": ["/Alice"]})
+    second.save_folders({"bob": ["/Bob"]})
+    assert first.load_user_folders("alice") == ["/Alice"]
+    assert second.load_user_folders("bob") == ["/Bob"]
+    first.save_folders({"alice": ["/Updated"]})
+    assert second.load_folders() == {"alice": ["/Updated"], "bob": ["/Bob"]}
+    second.save_folders({}, removed={"bob"})
+    assert first.load_folders() == {"alice": ["/Updated"]}
 
 
 def test_index_json_is_imported_once_and_kept(sessions, tmp_path):
@@ -112,6 +128,35 @@ def test_index_json_is_imported_once_and_kept(sessions, tmp_path):
 
 
 # ---- service ---------------------------------------------------------------------
+
+
+def test_stale_services_create_delete_and_read_only_their_owners_folders(sessions, tmp_path):
+    first = _service(sessions, tmp_path)
+    second = _service(sessions, tmp_path)
+    first.create_folder("alice", "/Alice")
+    second.create_folder("bob", "/Bob")
+    assert first.list_folders("bob") == ["/Bob"]
+    assert second.list_folders("alice") == ["/Alice"]
+    first.create_folder("alice", "/More")
+    second.delete_folder("bob", "/Bob")
+    assert first.list_folders("alice") == ["/Alice", "/More"]
+    assert first.list_folders("bob") == []
+    assert DatabaseRegistryStore(sessions).load_folders() == {
+        "alice": ["/Alice", "/More"],
+        "bob": [],
+    }
+
+
+async def test_stale_service_purge_does_not_remove_other_owners_folders(sessions, tmp_path):
+    first = _service(sessions, tmp_path)
+    second = _service(sessions, tmp_path)
+    first.create_folder("alice", "/Alice")
+    second.create_folder("bob", "/Bob")
+    with patch("app.services.documents.settings") as mock_settings:
+        mock_settings.upload_dir = str(tmp_path)
+        result = await first.purge_user_data("bob")
+    assert result["documents_failed"] == 0
+    assert DatabaseRegistryStore(sessions).load_folders() == {"alice": ["/Alice"]}
 
 
 def test_service_persists_through_the_database_and_reloads(sessions, tmp_path):

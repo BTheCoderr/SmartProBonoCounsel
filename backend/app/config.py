@@ -3,9 +3,9 @@
 import logging
 import os
 import secrets
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 logger = logging.getLogger(__name__)
@@ -78,6 +78,8 @@ class Settings(BaseSettings):
     # Require every password account to enrol TOTP MFA before using the API
     # (SSO-only accounts rely on the identity provider's MFA policy).
     require_mfa: bool = False
+    # Hosted installations can require MFA for administrators only.
+    require_admin_mfa: bool = False
 
     # Frontend URL for password reset emails (e.g., https://app.casecite.com)
     frontend_url: str = ""
@@ -106,6 +108,19 @@ class Settings(BaseSettings):
     # way (GET /api/v1/usage/me, GET /api/v1/admin/usage).
     server_key_daily_token_quota: int = 0
 
+    # Hosted admission controls, shared across workers via Redis. Zero disables
+    # a limit for self-hosted instances. Quotas count accepted API attempts,
+    # not tokens, and roll over at midnight UTC.
+    hosted_account_daily_request_limit: int = Field(default=0, ge=0)
+    hosted_global_daily_request_limit: int = Field(default=0, ge=0)
+    hosted_daily_signup_limit: int = Field(default=0, ge=0)
+    hosted_browser_daily_signup_limit: int = Field(default=0, ge=0)
+    hosted_daily_research_limit: int = Field(default=0, ge=0)
+    hosted_daily_upload_limit: int = Field(default=0, ge=0)
+    hosted_max_file_bytes: int = Field(default=0, ge=0)
+    hosted_account_storage_bytes: int = Field(default=0, ge=0)
+    hosted_account_active_jobs: int = Field(default=0, ge=0)
+
     # Distributed tracing (OpenTelemetry). Set the collector's OTLP/HTTP base
     # URL (e.g. http://otel-collector:4318) and every request, its database
     # statements, its provider calls and the research pipeline's stages are
@@ -128,8 +143,15 @@ class Settings(BaseSettings):
     # Move old ENCRYPTION_SALT here when rotating to a new salt
     encryption_salt_previous: str = ""
 
-    # Email service (SendGrid)
+    # Transactional mail: auto preserves existing SendGrid configurations.
+    email_backend: Literal["auto", "disabled", "sendgrid", "smtp"] = "auto"
     sendgrid_api_key: str | None = None
+    smtp_host: str = ""
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_security: Literal["starttls", "tls"] = "starttls"
+    smtp_timeout: float = Field(default=15, gt=0, le=60)
 
     # Redis for session/token management (required for production)
     redis_url: str | None = None  # e.g., redis://localhost:6379/0
@@ -311,6 +333,16 @@ class Settings(BaseSettings):
                 "Generate one with: openssl rand -hex 32"
             )
 
+        if self.email_backend == "smtp":
+            if not self.smtp_host.strip():
+                raise ValueError("SMTP_HOST is required when EMAIL_BACKEND=smtp")
+            if bool(self.smtp_username) != bool(self.smtp_password):
+                raise ValueError("SMTP_USERNAME and SMTP_PASSWORD must be configured together")
+            if not self.noreply_email or self.noreply_email == "noreply@casecite.com":
+                raise ValueError("Set NOREPLY_EMAIL to your verified SMTP sender")
+        if self.email_backend == "sendgrid" and not self.sendgrid_api_key:
+            raise ValueError("SENDGRID_API_KEY is required when EMAIL_BACKEND=sendgrid")
+
         if self.sendgrid_api_key and self.noreply_email == "noreply@casecite.com":
             logger.warning(
                 "SENDGRID_API_KEY is set but NOREPLY_EMAIL still has the default "
@@ -456,7 +488,8 @@ class Settings(BaseSettings):
     courtlistener_api_token: str | None = None  # Optional, but recommended for higher rate limits
 
     # Vector Database
-    vector_db: str = "chroma"  # "chroma" or "pinecone"
+    vector_db: str = "sqlite"  # local SQLite; Pinecone optional; Chroma legacy only
+    sqlite_vector_path: str = "./data/vectors.sqlite3"
     chroma_persist_dir: str = "./data/chroma"
     pinecone_api_key: str | None = None
     pinecone_environment: str = "us-east-1"
@@ -720,5 +753,6 @@ class Settings(BaseSettings):
 settings = Settings()
 
 # Ensure directories exist
-os.makedirs(settings.chroma_persist_dir, exist_ok=True)
+if settings.vector_db == "chroma":
+    os.makedirs(settings.chroma_persist_dir, exist_ok=True)
 os.makedirs(settings.upload_dir, exist_ok=True)

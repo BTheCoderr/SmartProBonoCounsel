@@ -86,7 +86,10 @@ async def upload_document(
 
     # Chunked read with a hard cap (rejects early on Content-Length; never
     # buffers an oversized body into memory).
-    content = await read_upload_capped(file, settings.max_upload_size, request=request)
+    upload_cap = settings.max_upload_size
+    if settings.hosted_max_file_bytes:
+        upload_cap = min(upload_cap, settings.hosted_max_file_bytes)
+    content = await read_upload_capped(file, upload_cap, request=request)
 
     content_type = file.content_type
     if content_type not in ALLOWED_MIME_TYPES:

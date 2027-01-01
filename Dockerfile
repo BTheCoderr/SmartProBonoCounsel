@@ -128,7 +128,7 @@ RUN chown root:root /etc/nginx/sites-enabled/default \
     && chmod 0644 /etc/nginx/sites-enabled/default
 
 # Create data directories with broad permissions (Coolify may run as non-root)
-RUN mkdir -p /app/data/chroma /app/data/uploads /app/data/audit_logs /app/data/user_settings \
+RUN mkdir -p /app/data/uploads /app/data/audit_logs /app/data/user_settings \
     && chmod -R 755 /app/data
 
 # nginx workers run as appuser (the master is started by start.sh, see below)

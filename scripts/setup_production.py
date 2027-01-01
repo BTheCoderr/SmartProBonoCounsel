@@ -49,6 +49,8 @@ def print_secrets():
     print(f"ENCRYPTION_SALT={generate_encryption_salt()}")
     print(f"AUDIT_HMAC_KEY={generate_secret_key()}")
     print(f"POSTGRES_PASSWORD={generate_secret_key()}")
+    print("APP_DB_USER=casecite_app")
+    print(f"APP_DB_PASSWORD={generate_secret_key()}")
     print(f"REDIS_PASSWORD={generate_secret_key()}")
     print("\n" + "=" * 60)
     print("IMPORTANT SECURITY NOTES:")
@@ -106,6 +108,9 @@ ENCRYPTION_SALT_PREVIOUS=
 # an EXTERNAL managed database, set DATABASE_URL/REDIS_URL directly instead and
 # set DB_SSL=require.
 POSTGRES_PASSWORD={generate_secret_key()}
+# Separate non-superuser role for row-level security; initialized on a fresh volume.
+APP_DB_USER=casecite_app
+APP_DB_PASSWORD={generate_secret_key()}
 REDIS_PASSWORD={generate_secret_key()}
 # DATABASE_URL=postgresql+asyncpg://user:password@host:5432/casecite
 # REDIS_URL=redis://:password@host:6379/0
@@ -250,6 +255,17 @@ def validate_env_file(env_path: Path) -> bool:
                 f"Set {password_var} (bundled docker-compose.prod.yml) or {url_var} "
                 "(external service)"
             )
+
+    # Bundled PostgreSQL must use a separate application role.
+    if _is_placeholder(values.get("DATABASE_URL", "")):
+        app_user = values.get("APP_DB_USER", "")
+        app_password = values.get("APP_DB_PASSWORD", "")
+        if _is_placeholder(app_user) or app_user == values.get("POSTGRES_USER", "casecite"):
+            issues.append("Set APP_DB_USER to a separate non-superuser role")
+        if _is_placeholder(app_password) or len(app_password) < 32:
+            issues.append("Set APP_DB_PASSWORD to a strong separate password")
+        elif app_password == values.get("POSTGRES_PASSWORD"):
+            issues.append("APP_DB_PASSWORD must differ from POSTGRES_PASSWORD")
 
     # Hostname: DOMAIN (bundled stack derives CORS_ORIGINS/ALLOWED_HOSTS from it)
     # or both set explicitly (docker-compose.yml / bare metal).

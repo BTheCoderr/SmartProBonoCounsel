@@ -25,15 +25,10 @@ tiktoken==0.14.0
 # rescoring of the candidates (app/services/search.py).
 
 # Vector database
-# ChromaDB is the default (VECTOR_DB=chroma). Pinecone is optional — installed so
-# the serverless path works when VECTOR_DB=pinecone, but not used unless configured.
-# PYSEC-2026-311 (pre-auth RCE) affects only the Chroma HTTP *server*; we use
-# embedded PersistentClient exclusively, so the vulnerable endpoint never exists.
-# No fixed release yet — bump when one ships (ignore is in ci.yml pip-audit step).
-chromadb==1.5.9
+# SQLite is the default local store; Pinecone is optional.
 pinecone==5.4.2
 numpy<2.0
-# transitive via chromadb/google SDKs; pinned to clear PYSEC-2026-1805
+# transitive via Google SDKs; pinned to clear PYSEC-2026-1805
 protobuf>=5.29.6,<6
 # transitive via google-auth (pyasn1-modules); 0.6.5 clears CVE-2026-119194..119197
 pyasn1>=0.6.5
@@ -42,10 +37,9 @@ pyasn1>=0.6.5
 filelock>=4.3.0
 
 # Document processing
-# 6.21.4 clears the 2026 pypdf advisory batches (CVE-2026-119203..119209,
-# pip-audit clean on 2026-11-01); only PdfReader/page text extraction is used,
-# unchanged across 4.x -> 6.x
-pypdf==6.21.4
+# 7.2.0 is the audit-reported fix for CVE-2026-150312.
+# Confirmed the PdfReader text-extraction path with the upgraded package.
+pypdf==7.2.0
 pdfplumber==0.11.10
 python-docx==1.1.0
 # PDF rendering: chat export to PDF and the DOCX/text -> PDF conversion behind

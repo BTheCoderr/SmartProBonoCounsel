@@ -366,7 +366,11 @@ async def set_role_permissions(role: str, keys: list[str]) -> None:
     try:
         current = await _read_store()
     except PolicyUnavailableError:
-        current = _read_snapshot() or {}
+        current = _read_snapshot()
+        if current is None:
+            raise PolicyUnavailableError(
+                "Cannot update permissions without a readable policy or snapshot"
+            ) from None
     current[role] = perms
     stored = {r: sorted(k) for r, k in current.items()}
     await set_secret(_SECRET_NAME, json.dumps(stored))

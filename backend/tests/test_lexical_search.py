@@ -173,10 +173,8 @@ class TestLexicalIndex:
 
 class TestStoreMirroring:
     @pytest.fixture
-    def chroma(self, tmp_path):
-        store = ChromaDB(path=str(tmp_path / "chroma"), lexical_path=str(tmp_path / "lx.sqlite3"))
-        yield store
-        store.lexical.close()
+    def chroma(self, chroma_db):
+        yield chroma_db
 
     @pytest.mark.asyncio
     async def test_writes_reach_the_keyword_index(self, chroma):
@@ -202,6 +200,14 @@ class TestStoreMirroring:
 
     @pytest.mark.asyncio
     async def test_backfill_copies_stored_chunks_without_embedding(self, chroma):
+        from app.services.vectordb import SQLiteDB
+
+        if isinstance(chroma, SQLiteDB):
+            await chroma.add_documents([chunk("lease", 0, "Zylphor"), chunk("lease", 1, "Quentaro")])
+            # The integrated index is populated atomically; no mirror backfill is needed.
+            assert len(await chroma.keyword_search("Zylphor", 5, {"user_id": "user-1"})) == 1
+            assert len(await chroma.keyword_search("Quentaro", 5, {"user_id": "user-1"})) == 1
+            return
         lexical, chroma.lexical = chroma.lexical, None  # indexed before the keyword index
         await chroma.add_documents([chunk("lease", 0, "Zylphor"), chunk("lease", 1, "Quentaro")])
         chroma.lexical = lexical
@@ -292,7 +298,14 @@ class TestHybridRetrieval:
     async def test_stale_keyword_entries_are_dropped(self, store, fake_embeddings):
         await _load_rent_heavy(store, n=1)
         # A keyword entry whose vector is gone (e.g. a failed mirror delete).
-        store.lexical.add([_entry("ghost_0", "Zylphor", document_id="ghost", user_id="user-1")])
+        from app.services.vectordb import SQLiteDB
+
+        if isinstance(store, SQLiteDB):
+            await store.add_documents([chunk("ghost", 0, "Zylphor")])
+            await store.delete(["ghost_0"])
+            assert not any(h["id"] == "ghost_0" for h in await store.keyword_search("Zylphor", 10, {"user_id": "user-1"}))
+        else:
+            store.lexical.add([_entry("ghost_0", "Zylphor", document_id="ghost", user_id="user-1")])
         results = await search_documents(
             store, "Zylphor", top_k=10, user_id="user-1", similarity_threshold=0.001
         )

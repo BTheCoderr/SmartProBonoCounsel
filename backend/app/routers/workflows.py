@@ -692,6 +692,7 @@ async def duplicate_workflow(
         raise NotFoundError("Matter not found")
     steps = list(workflow.steps or [])
     await _check_documents(_fixed_document_ids(steps), current_user, matter_ids)
+    await _check_approvers(db, steps, body.matter_id, current_user.user_id)
     copy = await workflow_service.duplicate(
         db, workflow, owner_id=current_user.user_id, name=body.name, matter_id=body.matter_id
     )
@@ -794,6 +795,7 @@ async def restore_version(
         raise NotFoundError("Version not found")
     steps = list(row.steps or [])
     await _check_documents(_fixed_document_ids(steps), current_user, matter_ids)
+    await _check_approvers(db, steps, workflow.matter_id, current_user.user_id)
     workflow = await workflow_service.restore_version(
         db,
         workflow,

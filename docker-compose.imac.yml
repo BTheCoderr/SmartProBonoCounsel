@@ -1,0 +1,9 @@
+# Modified from the Apache-2.0 CaseCite deployment configuration; see NOTICE.md.
+# Requires Docker Compose >= 2.24.4 (!override).
+# Use with docker-compose.prod.yml and an explicitly selected project.
+services:
+  caddy:
+    ports: !override
+      - "127.0.0.1:8080:80"
+    environment:
+      DOMAIN: ":80"

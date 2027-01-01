@@ -208,7 +208,9 @@ def user_info(user: User, db_user: DBUser | None = None) -> UserInfo:
         roles=[r.value for r in user.roles],
         mfa_enabled=mfa_enabled,
         must_change_password=bool(db_user.must_change_password) if db_user is not None else False,
-        mfa_enrollment_required=mfa_enrollment_required(mfa_enabled, has_password),
+        mfa_enrollment_required=mfa_enrollment_required(
+            mfa_enabled, has_password, is_admin=UserRole.ADMIN in user.roles
+        ),
     )
 
 
@@ -313,6 +315,7 @@ async def register(
     from app.services.passwords import hash_password
 
     email = body.email.lower().strip()
+    signup_cookie = None
 
     async with _registration_lock:
         # The very first account on a fresh install becomes the admin so there is
@@ -369,6 +372,30 @@ async def register(
 
         initial_roles = ["admin"] if user_count == 0 else ["attorney"]
 
+        # The operator's first-account bootstrap is exempt. Subsequent signup
+        # admissions are capped across IPs and workers before password hashing.
+        if user_count and (
+            settings.hosted_daily_signup_limit or settings.hosted_browser_daily_signup_limit
+        ):
+            from app.services.hosted_quota import (
+                SIGNUP_COOKIE_NAME,
+                consume_daily_quota,
+                signup_browser_identity,
+            )
+
+            browser_id = ""
+            if settings.hosted_browser_daily_signup_limit:
+                browser_id, signup_cookie = signup_browser_identity(
+                    request.cookies.get(SIGNUP_COOKIE_NAME), settings.secret_key
+                )
+            await asyncio.to_thread(
+                consume_daily_quota,
+                "signup",
+                browser_id,
+                settings.hosted_browser_daily_signup_limit,
+                settings.hosted_daily_signup_limit,
+            )
+
         # PBKDF2 (600k iterations) is CPU-bound — run it off the event loop.
         password_hash = await asyncio.to_thread(hash_password, body.password)
 
@@ -392,6 +419,16 @@ async def register(
 
     user = user_from_row(db_user)
     access_token = start_session(request, response, user)
+    if signup_cookie is not None:
+        response.set_cookie(
+            "counsel_signup_browser",
+            signup_cookie,
+            max_age=86400,
+            httponly=True,
+            secure=cookie_secure(request),
+            samesite="lax",
+            path=f"{settings.api_prefix}/auth/register",
+        )
 
     await audit_service.log_event(
         event_type=AuditEventType.USER_CREATE,
@@ -983,7 +1020,9 @@ async def get_current_user_info(
         "must_change_password": bool(db_user.must_change_password)
         if db_user is not None
         else False,
-        "mfa_enrollment_required": mfa_enrollment_required(mfa_enabled, has_password),
+        "mfa_enrollment_required": mfa_enrollment_required(
+            mfa_enabled, has_password, is_admin=UserRole.ADMIN.value in current_user.roles
+        ),
     }
 
 
@@ -1142,7 +1181,12 @@ async def forgot_password(
         return {"message": _RESET_REQUESTED_MESSAGE}
 
     # Generate reset token only for resettable accounts (prevents token-storage DoS)
-    token = password_reset_service.generate_reset_token(email)
+    try:
+        token = password_reset_service.generate_reset_token(email)
+    except HTTPException:
+        # Keep the public response identical for known and unknown accounts.
+        logger.warning("Password recovery storage unavailable")
+        return {"message": _RESET_REQUESTED_MESSAGE}
     reset_url = f"{base_url}/reset-password?token={token}"
 
     background_tasks.add_task(_deliver_reset_link, email, reset_url)
@@ -1208,6 +1252,9 @@ async def reset_password(
             )
             raise BadRequestError("Invalid or expired reset token")
 
+        if password_reset_service.consume_reset_token(body.token) != email:
+            raise BadRequestError("Invalid or expired reset token")
+
         user.password_hash = password_hash
         user.password_changed_at = datetime.now(UTC).replace(tzinfo=None)
         user.must_change_password = False
@@ -1218,9 +1265,6 @@ async def reset_password(
         # get_current_user / refresh, but clearing sessions keeps state tidy
         # and covers the current worker immediately.
         auth_service.revoke_user_sessions(user.id)
-
-        # Invalidate the token
-        password_reset_service.invalidate_token(body.token)
 
         # The owner of the mailbox has proven control: lift any login lockout.
         account_lockout.clear_account_lockout(email)
@@ -1314,7 +1358,9 @@ async def _device_decider(
     if db_user is None and not settings.debug:
         raise UnauthorizedError("Account disabled or deleted")
     if db_user is not None and mfa_enrollment_required(
-        bool(db_user.mfa_enabled), db_user.password_hash is not None
+        bool(db_user.mfa_enabled),
+        db_user.password_hash is not None,
+        is_admin=UserRole.ADMIN.value in current_user.roles,
     ):
         await audit_service.log_event(
             event_type=AuditEventType.ACCESS_DENIED,
